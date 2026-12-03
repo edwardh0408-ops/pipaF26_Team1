@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import logo from "./assets/logo.svg";
 
 const STATUS_CLASS = {
   active: "status-active",
@@ -90,7 +91,10 @@ export default function App() {
 
   return (
     <>
-      <h1>Company Health Tracker</h1>
+      <header className="page-header">
+        <img src={logo} alt="Company Health Tracker" width="32" height="32" />
+        <h1>Company Health Tracker</h1>
+      </header>
       {loadError ? (
         <p className="message error">{loadError}</p>
       ) : items === null ? (
