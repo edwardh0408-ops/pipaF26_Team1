@@ -8,8 +8,8 @@ The model is trained in a separate repository: https://github.com/edwardh0408-op
 
 The app has three layers:
 
-- **Browser.** The page in `templates/index.html` loads company rows from the API and sends a company number to the model endpoint when you click **Run model**.
-- **Flask backend.** `app.py` serves the HTML page and JSON APIs. It reads `DATABASE_URL` from the environment (via a private `.env` file locally) and talks to Postgres with `psycopg2`. `tree_rules.py` is the fitted v1 decision tree as generated Python code.
+- **Browser.** The React page in `frontend/` loads company rows from the API and sends a company number to the model endpoint when you click **Run model**.
+- **Flask backend.** `app.py` serves the JSON APIs and, in production, the built React page. It reads `DATABASE_URL` from the environment (via a private `.env` file locally) and talks to Postgres with `psycopg2`. `tree_rules.py` is the fitted v1 decision tree as generated Python code.
 - **PostgreSQL on Railway.** Company profiles and snapshot metrics live in a PostgreSQL database hosted on Railway. The app does not store data locally.
 
 ## Local setup
@@ -44,23 +44,27 @@ The app has three layers:
 
    Never put real connection strings, passwords, or other secrets in this README or in files that are committed to git.
 
-5. Run the app.
+## Run locally
 
-   **Linux / deployment (Gunicorn):**
+Use two terminals after the setup above.
 
-   ```bash
-   gunicorn --bind 0.0.0.0:8000 app:app
-   ```
+**Backend.** From the project root, with the virtual environment active:
 
-   **Windows (Flask development server):**
+```bash
+python3 app.py
+```
 
-   ```powershell
-   python -m flask --app app run --port 8000
-   ```
+Flask listens on [http://127.0.0.1:5000](http://127.0.0.1:5000).
 
-6. Open [http://127.0.0.1:8000](http://127.0.0.1:8000) in a browser.
+**Frontend:**
 
-The Docker image uses Gunicorn the same way as Linux/deployment (`gunicorn --bind 0.0.0.0:$PORT app:app`).
+```bash
+cd frontend && npm install && npm run dev
+```
+
+Open the URL Vite prints, usually [http://127.0.0.1:5173](http://127.0.0.1:5173). The dev server proxies `/api` to the Flask app on port 5000.
+
+On Railway, the Docker image builds the React app in a Node stage, copies that build into the Python image, and Gunicorn serves it (`gunicorn --bind 0.0.0.0:$PORT app:app`).
 
 ## Routes
 

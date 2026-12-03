@@ -1,9 +1,10 @@
 import os
 from datetime import date, datetime
+from pathlib import Path
 
 import psycopg2
 from dotenv import load_dotenv
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, jsonify, request, send_from_directory
 from psycopg2.extras import RealDictCursor
 
 from tree_rules import predict_outcome
@@ -11,6 +12,7 @@ from tree_rules import predict_outcome
 load_dotenv()
 
 app = Flask(__name__)
+DIST_DIR = Path(__file__).resolve().parent / "frontend" / "dist"
 
 ITEMS_QUERY = """
 SELECT company_number, company_name, date_of_creation AS incorporated, company_status AS status_today
@@ -113,9 +115,20 @@ def credit_decision(outcome):
     return "Ask for payment upfront"
 
 
-@app.route("/")
-def index():
-    return render_template("index.html")
+@app.route("/", defaults={"filename": ""})
+@app.route("/<path:filename>")
+def frontend(filename):
+    """Serve the built React app. API routes are registered separately and take precedence."""
+    if filename == "api" or filename.startswith("api/"):
+        return jsonify({"error": "Not found"}), 404
+
+    if filename:
+        dist_root = DIST_DIR.resolve()
+        candidate = (DIST_DIR / filename).resolve()
+        if (candidate == dist_root or dist_root in candidate.parents) and candidate.is_file():
+            return send_from_directory(DIST_DIR, filename)
+
+    return send_from_directory(DIST_DIR, "index.html")
 
 
 @app.route("/api/items")

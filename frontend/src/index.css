@@ -1,0 +1,69 @@
+body {
+  font-family: Georgia, "Times New Roman", serif;
+  margin: 2rem auto;
+  max-width: 48rem;
+  padding: 0 1rem;
+  background: #fff;
+  color: #1a1a1a;
+  line-height: 1.4;
+}
+
+h1 {
+  font-size: 1.75rem;
+  margin: 0 0 1.25rem;
+}
+
+.message {
+  margin: 0 0 1rem;
+}
+
+.error {
+  color: #9b1c1c;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid #d0d0d0;
+}
+
+th {
+  border-bottom: 2px solid #1a1a1a;
+}
+
+.status-active {
+  color: green;
+}
+
+.status-liquidation {
+  color: orange;
+}
+
+.status-dissolved {
+  color: gray;
+}
+
+.check-section {
+  margin-top: 2rem;
+}
+
+.check-section h2 {
+  font-size: 1.25rem;
+  margin: 0 0 1rem;
+}
+
+.check-section input,
+.check-section button {
+  font-family: inherit;
+  padding: 0.35rem 0.5rem;
+}
+
+.check-result {
+  margin-top: 0.75rem;
+}
