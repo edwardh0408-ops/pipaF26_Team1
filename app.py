@@ -204,6 +204,49 @@ def reasons(row, contributions):
     }
 
 
+DEFAULT_SETTINGS = {"monthly_order_gbp": 4500.0, "gross_margin_pct": 28.0, "walkaway_pct": 30.0}
+SETTING_RANGES = {"monthly_order_gbp": (100, 1_000_000), "gross_margin_pct": (1, 90), "walkaway_pct": (0, 100)}
+TERMS = [  # (label, months of orders owed if they fail, share of walk-away)
+    ("Offer 60-day terms", 2.0, 0.0),
+    ("Offer 30-day terms", 1.0, 1 / 3),
+    ("Take a 50% deposit, 30 days on the rest", 0.5, 2 / 3),
+    ("Ask for payment upfront", 0.0, 1.0),
+]
+
+
+def read_settings(body):
+    """Return (settings, error message or None)."""
+    raw = body.get("settings") if isinstance(body, dict) else None
+    if raw is None:
+        return dict(DEFAULT_SETTINGS), None
+    if not isinstance(raw, dict):
+        return None, "settings must be an object"
+    settings = dict(DEFAULT_SETTINGS)
+    for key, (low, high) in SETTING_RANGES.items():
+        if key not in raw:
+            continue
+        value = raw[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
+            return None, f"settings.{key} must be a number from {low} to {high}"
+        settings[key] = float(value)
+    return settings, None
+
+
+def recommend_terms(probability, settings):
+    order = settings["monthly_order_gbp"]
+    yearly_profit = 12 * order * settings["gross_margin_pct"] / 100
+    walkaway = settings["walkaway_pct"] / 100
+    options = []
+    for label, months_owed, walk_share in TERMS:
+        cost = probability * months_owed * order + (1 - probability) * walk_share * walkaway * yearly_profit
+        options.append({"option": label, "expected_cost_gbp": round(cost, 2)})
+    best = options[0]
+    for option in options[1:]:
+        if option["expected_cost_gbp"] < best["expected_cost_gbp"] - 1:
+            best = option
+    return best["option"], options
+
+
 def confidence(row):
     """Warn when the score rests on very little information."""
     reasons = []
@@ -264,6 +307,9 @@ def api_predict():
     if not isinstance(company_number, str) or not company_number.strip():
         return jsonify({"error": "company_number is required"}), 400
     company_number = company_number.strip().upper()
+    settings, error = read_settings(body)
+    if error:
+        return jsonify({"error": error}), 400
 
     with psycopg2.connect(get_database_url()) as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
@@ -276,6 +322,7 @@ def api_predict():
     row = sic_and_count(row)
     probability, contributions = model_v2.predict(model_v2.build_features(row))
     higher_risk = probability >= model_v2.MODEL["threshold_default"]
+    decision, options = recommend_terms(probability, settings)
     return jsonify(
         {
             "company_number": row["company_number"],
@@ -286,7 +333,9 @@ def api_predict():
             "probability": round(probability, 4),
             "band": model_v2.band(probability),
             "prediction": "higher_risk" if higher_risk else "lower_risk",
-            "decision": "Ask for payment upfront" if higher_risk else "Offer 60-day payment terms",
+            "decision": decision,
+            "options": options,
+            "settings": settings,
             "confidence": confidence(row),
             "reasons": reasons(row, contributions),
             "average_probability": round(model_v2.AVERAGE_PROBABILITY, 4),

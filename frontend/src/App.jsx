@@ -3,6 +3,59 @@ import logo from "./assets/logo.svg";
 
 const COMPANY_NUMBER = /^[A-Za-z]{0,2}\d{6,8}$/;
 
+const SETTINGS_KEY = "redflag-settings";
+const DEFAULT_SETTINGS = { monthly_order_gbp: 4500, gross_margin_pct: 28, walkaway_pct: 30 };
+const SETTING_FIELDS = [
+  { key: "monthly_order_gbp", label: "Typical monthly order from this customer (£)", min: 100, max: 1000000, step: 100 },
+  { key: "gross_margin_pct", label: "Your gross margin (%)", min: 1, max: 90, step: 1 },
+  {
+    key: "walkaway_pct",
+    label: "Chance a good customer leaves if you ask for payment upfront (%)",
+    min: 0,
+    max: 100,
+    step: 1,
+  },
+];
+const GBP = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP", maximumFractionDigits: 0 });
+
+function loadSettings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY));
+    if (saved && typeof saved === "object") {
+      const settings = { ...DEFAULT_SETTINGS };
+      for (const field of SETTING_FIELDS) {
+        const value = saved[field.key];
+        if (value === "" || typeof value === "number") {
+          settings[field.key] = value;
+        }
+      }
+      return settings;
+    }
+  } catch {
+    // localStorage unavailable or invalid JSON: use the defaults.
+  }
+  return { ...DEFAULT_SETTINGS };
+}
+
+function saveSettings(settings) {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // localStorage unavailable (e.g. private window): settings just aren't remembered.
+  }
+}
+
+function settingsForRequest(settings) {
+  const out = {};
+  for (const field of SETTING_FIELDS) {
+    const value = settings[field.key];
+    if (value !== "" && value !== null && value !== undefined && Number.isFinite(Number(value))) {
+      out[field.key] = Number(value);
+    }
+  }
+  return out;
+}
+
 const BANDS = {
   A: { label: "Very low risk", meaning: "Safer than 80% of the companies RedFlag has studied." },
   B: { label: "Low risk", meaning: "Safer than 60% of the companies RedFlag has studied." },
@@ -86,9 +139,33 @@ function RiskCard({ data }) {
           </a>
         </p>
       </section>
-      <p>
-        Recommendation: <strong>{data.decision}</strong>
-      </p>
+      <section className="terms">
+        <h4>Recommended terms</h4>
+        <p className="recommendation">{data.decision}</p>
+        <table className="options">
+          <thead>
+            <tr>
+              <th>Option</th>
+              <th>Expected cost to you</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.options.map((option) => (
+              <tr key={option.option} className={option.option === data.decision ? "best" : undefined}>
+                <td>
+                  {option.option === data.decision ? "✓ " : ""}
+                  {option.option}
+                </td>
+                <td>{GBP.format(option.expected_cost_gbp)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="muted small">
+          Expected cost = chance of failure × money owed if they fail + chance they&apos;re fine × profit lost if
+          stricter terms drive them away. Uses your numbers above.
+        </p>
+      </section>
       <p className="muted card-footer">
         Based on Companies House records up to {data.as_of_date}. Percentages come from a sample where about a
         third of companies failed, so compare companies by band rather than reading the % as exact.
@@ -105,6 +182,9 @@ export default function App() {
   const [checkMessage, setCheckMessage] = useState("");
   const [checkIsError, setCheckIsError] = useState(false);
   const [card, setCard] = useState(null);
+  const [settings, setSettings] = useState(loadSettings);
+  const firstSettingsRender = useRef(true);
+  const shownCompany = useRef(null);
   const resultRef = useRef(null);
   const searchRequest = useRef(0);
   const predictRequest = useRef(0);
@@ -114,6 +194,24 @@ export default function App() {
       resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     }
   }, [card]);
+
+  useEffect(() => {
+    saveSettings(settings);
+    if (firstSettingsRender.current) {
+      firstSettingsRender.current = false;
+      return undefined;
+    }
+    const companyNumber = shownCompany.current;
+    if (!companyNumber) {
+      return undefined;
+    }
+    const timer = setTimeout(() => runModel(companyNumber), 400);
+    return () => clearTimeout(timer);
+  }, [settings]);
+
+  function updateSetting(key, value) {
+    setSettings((current) => ({ ...current, [key]: value === "" ? "" : Number(value) }));
+  }
 
   function runModel(number) {
     const trimmed = String(number ?? "").trim();
@@ -125,6 +223,9 @@ export default function App() {
     }
 
     const requestId = ++predictRequest.current;
+    if (trimmed.toUpperCase() !== shownCompany.current) {
+      shownCompany.current = null;
+    }
     setCard(null);
     setCheckIsError(false);
     setCheckMessage("Running model…");
@@ -132,7 +233,7 @@ export default function App() {
     fetch("/api/predict", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ company_number: trimmed }),
+      body: JSON.stringify({ company_number: trimmed, settings: settingsForRequest(settings) }),
     })
       .then((response) => response.json().then((data) => ({ ok: response.ok, data })))
       .then((result) => {
@@ -148,6 +249,7 @@ export default function App() {
         }
         setCheckIsError(false);
         setCheckMessage("");
+        shownCompany.current = result.data.company_number;
         setCard(result.data);
       })
       .catch(() => {
@@ -233,6 +335,31 @@ export default function App() {
       </header>
       <p className="tagline">Check a UK company before you give it credit.</p>
       <h2>Check a customer</h2>
+      <details className="settings">
+        <summary>Your numbers (used for the recommended terms)</summary>
+        {SETTING_FIELDS.map((field) => (
+          <label key={field.key} htmlFor={"setting-" + field.key}>
+            {field.label}
+            <input
+              id={"setting-" + field.key}
+              type="number"
+              inputMode="decimal"
+              min={field.min}
+              max={field.max}
+              step={field.step}
+              value={settings[field.key]}
+              onChange={(event) => updateSetting(field.key, event.target.value)}
+            />
+          </label>
+        ))}
+        <p className="muted small">
+          RedFlag weighs the chance of an unpaid bill against the profit you&apos;d lose if a good customer walks
+          away, and picks the cheapest option.
+        </p>
+        <button type="button" onClick={() => setSettings({ ...DEFAULT_SETTINGS })}>
+          Reset to defaults
+        </button>
+      </details>
       <form className="search-form" onSubmit={onSearch}>
         <label htmlFor="company-search">Company name or number</label>
         <input

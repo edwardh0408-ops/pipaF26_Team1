@@ -227,3 +227,54 @@ h1 {
   font-size: 0.8rem;
   margin-bottom: 0;
 }
+
+.recommendation {
+  font-size: 1.2rem;
+  font-weight: bold;
+  margin: 0.25rem 0 0.5rem;
+}
+
+.options {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.options td,
+.options th {
+  padding: 0.3rem 0.5rem;
+  border-bottom: 1px solid #e5e5e5;
+  text-align: left;
+}
+
+.options tr.best {
+  background: #f3f6ff;
+  font-weight: bold;
+}
+
+.settings {
+  margin: 1rem 0;
+}
+
+.settings summary {
+  cursor: pointer;
+}
+
+.settings label {
+  display: block;
+  margin: 0.6rem 0;
+}
+
+.settings input {
+  display: block;
+  max-width: 10rem;
+  width: 100%;
+  margin-top: 0.25rem;
+  padding: 0.35rem 0.5rem;
+  font: inherit;
+}
+
+.settings button {
+  padding: 0.35rem 0.75rem;
+  font: inherit;
+}
