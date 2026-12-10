@@ -89,11 +89,12 @@ Accepts JSON with a company number, for example `{"company_number": "11837902"}`
 - Runs `model_v2.build_features` and `model_v2.predict`, then applies the decision rule:
   - probability ≥ `threshold_default` (1/3) → **Ask for payment upfront** (`prediction`: `higher_risk`)
   - otherwise → **Offer 60-day payment terms** (`prediction`: `lower_risk`)
-- Returns `company_number`, `company_name`, `status_today`, `incorporated`, `as_of_date`, `probability`, `band`, `prediction`, `decision`, and `confidence`.
+- Returns `company_number`, `company_name`, `status_today`, `incorporated`, `as_of_date`, `probability`, `band`, `prediction`, `decision`, `confidence`, `reasons`, `average_probability`, and `companies_house_url`.
 - `confidence` is `{"level": "low" | "normal", "reasons": [...]}`. The level is `low` when the score rests on very little information: no accounts filed yet, the company is less than 18 months old, or fewer than 5 filings on record. Each condition that applies adds one reason.
+- `reasons` groups the model's per-feature contributions into plain-English signs (`raising` and `lowering`), each with `key`, `text`, and `effect_points`. `average_probability` is the average company's chance from the model. `companies_house_url` links to that company's filing history on Companies House. Effect points are 100 × the model's contribution for that sign, so they add up to 100 × (`probability` − `average_probability`).
 - Missing `company_number` → HTTP 400. Company not found, or no snapshot rows → HTTP 404.
 
-**Risk card.** The page shows the result as a card: the company name and its Companies House status today (in red, with a warning, when it is not `active`), an A–E band badge with its label and meaning, the % chance of insolvency or strike-off, a Low confidence notice when `confidence.level` is `low`, the recommendation, and a footer with the data date. Bands compare a company with the others RedFlag has studied (A = safest fifth, E = riskiest fifth).
+**Risk card.** The page shows the result as a card: the company name and its Companies House status today (in red, with a warning, when it is not `active`), an A–E band badge with its label and meaning, the % chance of insolvency or strike-off, a Low confidence notice when `confidence.level` is `low`, a "Why this score" section with raising/lowering signs and a Companies House link, the recommendation, and a footer with the data date. Bands compare a company with the others RedFlag has studied (A = safest fifth, E = riskiest fifth).
 
 ## Updating the model
 
