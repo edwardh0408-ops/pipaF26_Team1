@@ -278,3 +278,88 @@ h1 {
   padding: 0.35rem 0.75rem;
   font: inherit;
 }
+
+/* PRD-07: bulk screening */
+.bulk {
+  margin-top: 2.5rem;
+}
+
+textarea {
+  width: 100%;
+  font: inherit;
+  box-sizing: border-box;
+}
+
+.bulk-summary {
+  border: 1px solid #d0d0d0;
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  margin: 1rem 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem 1.5rem;
+}
+
+.bulk-summary .bulk-caveat {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+@media (max-width: 600px) {
+  .bulk-summary {
+    grid-template-columns: 1fr;
+  }
+}
+
+.bulk-table {
+  border-collapse: collapse;
+  width: 100%;
+  min-width: 560px;
+}
+
+.bulk-table th,
+.bulk-table td {
+  text-align: left;
+  padding: 0.4rem 0.5rem;
+  border-bottom: 1px solid #e5e5e5;
+  vertical-align: middle;
+}
+
+.bulk-company {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+}
+
+.bulk-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 4px;
+  font-size: 1rem;
+  font-weight: bold;
+  color: #fff;
+}
+
+.copy-button {
+  margin-top: 0.5rem;
+}
+
+/* PRD-08: track record */
+.track-record {
+  margin: 2.5rem 0 1rem;
+  border-top: 1px solid #d0d0d0;
+  padding-top: 1rem;
+}
+
+.track-record summary {
+  cursor: pointer;
+  font-weight: bold;
+}

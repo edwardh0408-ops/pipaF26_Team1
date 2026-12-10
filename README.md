@@ -110,6 +110,18 @@ Each setting is optional; a missing one uses its default. A value that is not a 
 
 **Risk card.** The page shows the result as a card: the company name and its Companies House status today (in red, with a warning, when it is not `active`), an A–E band badge with its label and meaning, the % chance of insolvency or strike-off, a Low confidence notice when `confidence.level` is `low`, a "Why this score" section with raising/lowering signs and a Companies House link, the recommended terms with each option's expected cost (the cheapest highlighted), and a footer with the data date. Bands compare a company with the others RedFlag has studied (A = safest fifth, E = riskiest fifth).
 
+### `GET /api/model`
+
+Returns `model`, `target`, `training_companies` and `track_record` from `model_v2.json` (no database access). The page uses it for the "How accurate is RedFlag?" section; if the request fails, that section is hidden.
+
+### Screening a list
+
+Paste up to 50 company numbers under "Screen a customer list". The page calls `POST /api/predict` for each (at most 4 at a time) with your current settings. The summary uses only companies that were found. With p = a company's probability and V = its monthly order:
+- Expected bad debt if everyone gets 60-day terms = Σ p × 2V.
+- Bad case (1 year in 10) = Σ p × 2V + 1.2816 × √(Σ p(1 − p)(2V)²), a normal approximation to the 90th percentile.
+- Expected cost with 60-day terms for everyone = Σ the expected cost of each company's "Offer 60-day terms" option.
+- Expected cost following RedFlag = Σ the expected cost of each company's recommended option; the difference is the saving.
+
 ## Updating the model
 
 Do not edit `model_v2.json` by hand. In the model repo, run `python train_v2.py`, then copy `outputs/v2_model.json` into this repo as `model_v2.json`.
