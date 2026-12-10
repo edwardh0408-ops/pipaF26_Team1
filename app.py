@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 from flask import Flask, jsonify, request, send_from_directory
 from psycopg2.extras import RealDictCursor
 
-from tree_rules import predict_outcome
+import model_v2
 
 load_dotenv()
 
@@ -29,6 +29,8 @@ SELECT
     c.company_name,
     c.jurisdiction,
     c.last_accounts_type,
+    c.company_status AS status_today,
+    c.date_of_creation AS incorporated,
     s.as_of_date,
     s.age_years,
     s.accounts_filings,
@@ -55,30 +57,6 @@ ORDER BY s.as_of_date DESC
 LIMIT 1
 """
 
-NUMERIC_FEATURES = [
-    "age_years",
-    "accounts_filings",
-    "avg_days_late_accounts",
-    "max_days_late_accounts",
-    "days_since_last_accounts",
-    "directors_active",
-    "director_resignations_12m",
-    "director_appointments_12m",
-    "address_changes",
-    "strike_off_warnings",
-    "charges_created",
-    "charges_outstanding",
-    "filings_total",
-    "n_sic_codes",
-]
-
-OUTCOME_LABELS = {
-    "active": "stays active",
-    "insolvency": "insolvency",
-    "compulsory_strike_off": "compulsory strike-off",
-    "voluntary_strike_off": "voluntary strike-off",
-}
-
 
 def get_database_url():
     database_url = os.environ.get("DATABASE_URL")
@@ -95,24 +73,11 @@ def format_incorporated(value):
     return str(value)
 
 
-def model_inputs(row):
-    """Turn a FEATURES_QUERY row into the dict the tree expects."""
-    features = {}
-    for name in NUMERIC_FEATURES:
-        value = row[name]
-        features[name] = None if value is None else float(value)
-    for name in ["sic_1", "sic_2", "sic_3", "sic_4"]:
-        features[name] = (row[name] or "none").strip()
-    features["jurisdiction"] = row["jurisdiction"]
-    features["last_accounts_type"] = row["last_accounts_type"] or "no_accounts"
-    return features
-
-
-def credit_decision(outcome):
-    """Decision rule: turn the predicted outcome into a credit action."""
-    if outcome == "active":
-        return "Offer 60-day payment terms"
-    return "Ask for payment upfront"
+def sic_and_count(row):
+    """The v2 features read sic_1 and n_sic_codes; blank sic_1 means no SIC code."""
+    row = dict(row)
+    row["sic_1"] = (row["sic_1"] or "none").strip()
+    return row
 
 
 @app.route("/", defaults={"filename": ""})
@@ -166,15 +131,20 @@ def api_predict():
     if row is None:
         return jsonify({"error": f"No snapshot data for company {company_number}"}), 404
 
-    outcome = predict_outcome(model_inputs(row))
+    row = sic_and_count(row)
+    probability, contributions = model_v2.predict(model_v2.build_features(row))
+    higher_risk = probability >= model_v2.MODEL["threshold_default"]
     return jsonify(
         {
             "company_number": row["company_number"],
             "company_name": row["company_name"],
+            "status_today": row["status_today"],
+            "incorporated": format_incorporated(row["incorporated"]),
             "as_of_date": format_incorporated(row["as_of_date"]),
-            "prediction": outcome,
-            "prediction_label": OUTCOME_LABELS.get(outcome, outcome),
-            "decision": credit_decision(outcome),
+            "probability": round(probability, 4),
+            "band": model_v2.band(probability),
+            "prediction": "higher_risk" if higher_risk else "lower_risk",
+            "decision": "Ask for payment upfront" if higher_risk else "Offer 60-day payment terms",
         }
     )
 

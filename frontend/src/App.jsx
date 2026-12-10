@@ -80,7 +80,7 @@ export default function App() {
         const data = result.data;
         setCheckIsError(false);
         setCheckMessage(
-          `${data.company_name}: model predicts ${data.prediction_label} (data as of ${data.as_of_date}). Decision: ${data.decision}.`,
+          `${data.company_name}: risk band ${data.band} (${Math.round(data.probability * 100)}% chance of insolvency or strike-off, data as of ${data.as_of_date}). Decision: ${data.decision}.`,
         );
       })
       .catch(() => {
