@@ -2,7 +2,7 @@
 
 RedFlag helps a supplier decide whether to offer a UK restaurant or café credit terms. You search for a company by name or number and check it in one click. The backend runs model v2 on that company’s latest public-record snapshot, estimates the chance it ends in insolvency or compulsory strike-off, and turns that into a decision: **offer 60-day payment terms** or **ask for payment upfront**.
 
-**Model.** `model_v2.json` is the fitted v2 random forest (100 trees, depth 4) exported by `train_v2.py` in the model repo. `model_v2.py` turns a company's latest snapshot into the 24 model features and walks the trees. It returns the chance the company ends in insolvency or compulsory strike-off, plus how much each feature moved that chance. There is no fitting or evaluation code in this repo. To update the model, run `python train_v2.py` in the model repo and copy `outputs/v2_model.json` here unchanged.
+**Model.** `model_v2.json` is the fitted v2 gradient-boosted trees (XGBoost, 500 trees of depth 2) exported by `train_v2.py` in the model repo. `model_v2.py` turns a company's latest snapshot into the 24 model features and walks the trees from JSON (the app needs no XGBoost). It returns the chance the company ends in insolvency or compulsory strike-off, plus how much each feature moved that chance. There is no fitting or evaluation code in this repo. To update the model, run `python train_v2.py` in the model repo and copy `outputs/v2_model.json` here unchanged.
 
 The model is trained in a separate repository: https://github.com/edwardh0408-ops/PIPAIF26_Team1_Model_v1.
 
