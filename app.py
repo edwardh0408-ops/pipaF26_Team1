@@ -14,11 +14,14 @@ load_dotenv()
 app = Flask(__name__)
 DIST_DIR = Path(__file__).resolve().parent / "frontend" / "dist"
 
-ITEMS_QUERY = """
-SELECT company_number, company_name, date_of_creation AS incorporated, company_status AS status_today
-FROM company
-ORDER BY company_name
-LIMIT 3
+SEARCH_QUERY = """
+SELECT c.company_number, c.company_name, c.company_status AS status_today,
+       c.date_of_creation AS incorporated
+FROM company c
+WHERE (c.company_name ILIKE %s OR c.company_number ILIKE %s)
+  AND EXISTS (SELECT 1 FROM company_snapshot s WHERE s.company_number = c.company_number)
+ORDER BY (c.company_number ILIKE %s) DESC, c.company_name
+LIMIT 10
 """
 
 # One row of model inputs for a company: its latest yearly snapshot, plus the
@@ -73,6 +76,11 @@ def format_incorporated(value):
     return str(value)
 
 
+def escape_like(value):
+    """Escape \\, % and _ so user input is matched literally."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def sic_and_count(row):
     """The v2 features read sic_1 and n_sic_codes; blank sic_1 means no SIC code."""
     row = dict(row)
@@ -96,23 +104,29 @@ def frontend(filename):
     return send_from_directory(DIST_DIR, "index.html")
 
 
-@app.route("/api/items")
-def api_items():
+@app.route("/api/search")
+def api_search():
+    q = (request.args.get("q") or "").strip()
+    if len(q) < 2:
+        return jsonify({"error": "Type at least 2 characters"}), 400
+    q = escape_like(q[:80])
+    params = (f"%{q}%", f"{q}%", f"{q}%")
+
     with psycopg2.connect(get_database_url()) as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
-            cur.execute(ITEMS_QUERY)
+            cur.execute(SEARCH_QUERY, params)
             rows = cur.fetchall()
 
-    items = [
+    results = [
         {
             "company_number": row["company_number"],
             "company_name": row["company_name"],
-            "incorporated": format_incorporated(row["incorporated"]),
             "status_today": row["status_today"],
+            "incorporated": format_incorporated(row["incorporated"]),
         }
         for row in rows
     ]
-    return jsonify(items)
+    return jsonify(results)
 
 
 @app.route("/api/predict", methods=["POST"])
