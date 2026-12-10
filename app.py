@@ -334,6 +334,20 @@ def api_search():
     return jsonify(results)
 
 
+@app.route("/api/model")
+def api_model():
+    """How the model did on companies it never saw. Read from model_v2.json; no database."""
+    model = model_v2.MODEL
+    return jsonify(
+        {
+            "model": model["model"],
+            "target": model["target"],
+            "training_companies": model["training_companies"],
+            "track_record": model["track_record"],
+        }
+    )
+
+
 @app.route("/api/predict", methods=["POST"])
 def api_predict():
     body = request.get_json(silent=True)

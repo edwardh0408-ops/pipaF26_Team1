@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import logo from "./assets/logo.svg";
+import BulkScreen from "./BulkScreen";
 
 const COMPANY_NUMBER = /^[A-Za-z]{0,2}\d{6,8}$/;
 
@@ -16,6 +17,45 @@ const SETTING_FIELDS = [
     step: 1,
   },
 ];
+const THOUSANDS = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 0 });
+
+function TrackRecord({ info }) {
+  const t = info.track_record;
+  return (
+    <details className="track-record">
+      <summary>How accurate is RedFlag?</summary>
+      <p>
+        We tested RedFlag on companies it had never seen: each of our {t.evaluated_companies} UK hospitality companies
+        was hidden from the model in turn, five times over.
+      </p>
+      <ul>
+        <li>
+          It was right about <strong>{(t.v2_accuracy * 100).toFixed(1)}%</strong> of companies. Always offering terms
+          is right about {(t.baseline_accuracy * 100).toFixed(1)}%, but only because most companies don&apos;t fail,
+          and it never catches a single bad debt.
+        </li>
+        <li>
+          It flagged <strong>{Math.round(t.v2_recall * 100)}%</strong> of the companies that later went insolvent or
+          were struck off. Giving everyone 60-day terms flags 0%.
+        </li>
+        <li>
+          <strong>{Math.round(t.v2_precision * 100)}%</strong> of the companies it flags did go on to fail. It leans
+          towards caution on purpose, because an unpaid bill costs about twice as much as a lost customer.
+        </li>
+        <li>
+          Following its advice saved about <strong>£{THOUSANDS.format(t.v2_saving_per_customer_gbp)}</strong> per
+          customer compared with always offering 60-day terms. Our first model saved £
+          {THOUSANDS.format(t.v1_saving_per_customer_gbp)}.
+        </li>
+      </ul>
+      <p className="muted small">
+        Limits: trained on {info.training_companies} UK hospitality companies, mostly restaurants, so it is less
+        reliable for other industries. The model should be retrained every 6–12 months as failure rates change.
+      </p>
+    </details>
+  );
+}
+
 const GBP = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP", maximumFractionDigits: 0 });
 
 function loadSettings() {
@@ -188,6 +228,18 @@ export default function App() {
   const resultRef = useRef(null);
   const searchRequest = useRef(0);
   const predictRequest = useRef(0);
+  const [modelInfo, setModelInfo] = useState(null);
+
+  useEffect(() => {
+    fetch("/api/model")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => {
+        if (data && data.track_record) setModelInfo(data);
+      })
+      .catch(() => {
+        // Track record unavailable: the section stays hidden.
+      });
+  }, []);
 
   useEffect(() => {
     if (card) {
@@ -393,6 +445,8 @@ export default function App() {
         ) : null}
         {card ? <RiskCard data={card} /> : null}
       </div>
+      <BulkScreen settings={settingsForRequest(settings)} onSelect={chooseCompany} />
+      {modelInfo ? <TrackRecord info={modelInfo} /> : null}
     </>
   );
 }
