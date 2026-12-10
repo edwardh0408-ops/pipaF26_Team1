@@ -20,6 +20,33 @@ def _clip(value, low, high):
     return max(low, min(high, value))
 
 
+def _num(value):
+    """Database NUMERIC (Decimal) or None -> float or None."""
+    return None if value is None else float(value)
+
+
+def _slog(x):
+    return math.copysign(math.log1p(abs(x)), x)
+
+
+def account_features(row):
+    """The 9 accounts features (PRD-10), same formulas as train_v2.py. None means missing."""
+    na, ca, nca = _num(row.get("net_assets")), _num(row.get("current_assets")), _num(row.get("net_current_assets"))
+    cash, emp, prior = _num(row.get("cash")), _num(row.get("employees")), _num(row.get("prior_net_assets"))
+    cl = ca - nca if ca is not None and nca is not None else None
+    return {
+        "has_financials": float(na is not None or ca is not None),
+        "slog_net_assets": _slog(na) if na is not None else 0.0,
+        "negative_net_assets": float(na is not None and na < 0),
+        "slog_net_current_assets": _slog(nca) if nca is not None else 0.0,
+        "current_ratio": _clip(ca / cl, 0.0, 10.0) if cl is not None and cl > 0 else 0.0,
+        "slog_cash": _slog(cash) if cash is not None else 0.0,
+        "cash_to_current_liabilities": _clip(cash / cl, 0.0, 10.0) if cl is not None and cl > 0 and cash is not None else 0.0,
+        "net_assets_change": _slog(na) - _slog(prior) if na is not None and prior is not None else 0.0,
+        "employees": min(emp, 50.0) if emp is not None else 0.0,
+    }
+
+
 def build_features(row):
     """Same transformations as build_features() in the model repo's train_v2.py."""
     age = float(row["age_years"])
@@ -54,6 +81,7 @@ def build_features(row):
         "micro_entity": float(accounts_type == "micro-entity"),
         "dormant": float(accounts_type == "dormant"),
         "full_or_small": float(accounts_type in FULL_ACCOUNTS),
+        **account_features(row),
     }
     return [x[name] for name in FEATURES]
 
