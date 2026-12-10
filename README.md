@@ -1,6 +1,6 @@
 # Company Health Tracker
 
-Company Health Tracker helps a supplier decide whether to offer a UK restaurant or café credit terms. The page shows a sample of companies from a PostgreSQL database. You enter a company number and click **Run model**. The backend runs model v2 on that company’s latest public-record snapshot, estimates the chance it ends in insolvency or compulsory strike-off, and turns that into a decision: **offer 60-day payment terms** or **ask for payment upfront**.
+Company Health Tracker helps a supplier decide whether to offer a UK restaurant or café credit terms. You search for a company by name or number and check it in one click. The backend runs model v2 on that company’s latest public-record snapshot, estimates the chance it ends in insolvency or compulsory strike-off, and turns that into a decision: **offer 60-day payment terms** or **ask for payment upfront**.
 
 **Model.** `model_v2.json` is the fitted v2 random forest (100 trees, depth 4) exported by `train_v2.py` in the model repo. `model_v2.py` turns a company's latest snapshot into the 24 model features and walks the trees. It returns the chance the company ends in insolvency or compulsory strike-off, plus how much each feature moved that chance. There is no fitting or evaluation code in this repo. To update the model, run `python train_v2.py` in the model repo and copy `outputs/v2_model.json` here unchanged.
 
@@ -10,7 +10,7 @@ The model is trained in a separate repository: https://github.com/edwardh0408-op
 
 The app has three layers:
 
-- **Browser.** The React page in `frontend/` loads company rows from the API and sends a company number to the model endpoint when you click **Run model**.
+- **Browser.** The React page in `frontend/` searches for a company by name or number and sends that company number to the model endpoint.
 - **Flask backend.** `app.py` serves the JSON APIs and, in production, the built React page. It reads `DATABASE_URL` from the environment (via a private `.env` file locally) and talks to Postgres with `psycopg2`. `model_v2.py` loads the fitted forest from `model_v2.json` and scores each company.
 - **PostgreSQL on Railway.** Company profiles and snapshot metrics live in a PostgreSQL database hosted on Railway. The app does not store data locally.
 
@@ -72,11 +72,14 @@ On Railway, the Docker image builds the React app in a Node stage, copies that b
 
 ### `GET /`
 
-Serves the Company Health Tracker page. The page fetches `/api/items` on load and posts to `/api/predict` when you enter a company number and click **Run model**.
+Serves the Company Health Tracker page. The page calls `GET /api/search` when you search, and posts to `/api/predict` when you choose a company or enter a full company number.
 
-### `GET /api/items`
+### `GET /api/search`
 
-Returns JSON for the first three rows of the `company` table, ordered by name. Each object has `company_number`, `company_name`, `incorporated` (`YYYY-MM-DD`), and `status_today`.
+Takes a query parameter `q` (a company name or number). `q` is trimmed and capped at 80 characters.
+
+- If `q` is shorter than 2 characters, the response is HTTP 400: `{"error": "Type at least 2 characters"}`.
+- Otherwise it returns a JSON list of up to 10 companies that have snapshot data, so each one can be scored. Each object has `company_number`, `company_name`, `status_today`, and `incorporated` (`YYYY-MM-DD`). A name matches anywhere in the company name; a number matches from the start of the company number, and those number matches are listed first. If nothing matches, the response is `[]` with HTTP 200.
 
 ### `POST /api/predict`
 

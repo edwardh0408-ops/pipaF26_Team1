@@ -1,75 +1,40 @@
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
 import logo from "./assets/logo.svg";
 
-const STATUS_CLASS = {
-  active: "status-active",
-  liquidation: "status-liquidation",
-  dissolved: "status-dissolved",
-};
-
-function cellText(value) {
-  return value == null ? "" : String(value);
-}
-
-function statusClassName(status) {
-  const key = cellText(status).trim().toLowerCase();
-  return STATUS_CLASS[key] || undefined;
-}
+const COMPANY_NUMBER = /^[A-Za-z]{0,2}\d{6,8}$/;
 
 export default function App() {
-  const [items, setItems] = useState(null);
-  const [loadError, setLoadError] = useState("");
-  const [companyNumber, setCompanyNumber] = useState("");
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState([]);
+  const [searchMessage, setSearchMessage] = useState("");
+  const [searchIsError, setSearchIsError] = useState(false);
   const [checkMessage, setCheckMessage] = useState("");
   const [checkIsError, setCheckIsError] = useState(false);
+  const searchRequest = useRef(0);
+  const predictRequest = useRef(0);
 
-  useEffect(() => {
-    let cancelled = false;
-
-    fetch("/api/items")
-      .then((response) => {
-        if (!response.ok) {
-          throw new Error("Request failed");
-        }
-        return response.json();
-      })
-      .then((data) => {
-        if (!Array.isArray(data)) {
-          throw new Error("Unexpected response");
-        }
-        if (!cancelled) {
-          setItems(data);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setLoadError("Could not load companies. Please try again later.");
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  function runModel() {
-    const number = companyNumber.trim();
-    if (number === "") {
+  function runModel(number) {
+    const trimmed = String(number ?? "").trim();
+    if (trimmed === "") {
       setCheckIsError(true);
       setCheckMessage("Enter a company number.");
       return;
     }
 
+    const requestId = ++predictRequest.current;
     setCheckIsError(false);
     setCheckMessage("Running model…");
 
     fetch("/api/predict", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ company_number: number }),
+      body: JSON.stringify({ company_number: trimmed }),
     })
       .then((response) => response.json().then((data) => ({ ok: response.ok, data })))
       .then((result) => {
+        if (requestId !== predictRequest.current) {
+          return;
+        }
         if (!result.ok) {
           setCheckIsError(true);
           setCheckMessage(
@@ -84,9 +49,78 @@ export default function App() {
         );
       })
       .catch(() => {
+        if (requestId !== predictRequest.current) {
+          return;
+        }
         setCheckIsError(true);
         setCheckMessage("Could not run the model. Please try again later.");
       });
+  }
+
+  function onSearch(event) {
+    event.preventDefault();
+    const q = query.trim();
+    const requestId = ++searchRequest.current;
+
+    if (COMPANY_NUMBER.test(q)) {
+      setResults([]);
+      setSearchMessage("");
+      setSearchIsError(false);
+      runModel(q);
+      return;
+    }
+
+    setSearchIsError(false);
+    setSearchMessage("Searching…");
+    setResults([]);
+
+    fetch(`/api/search?q=${encodeURIComponent(q)}`)
+      .then((response) =>
+        response.json().then((data) => ({ ok: response.ok, status: response.status, data })),
+      )
+      .then((result) => {
+        if (requestId !== searchRequest.current) {
+          return;
+        }
+        if (result.status === 400) {
+          setSearchIsError(true);
+          setSearchMessage(
+            result.data && result.data.error ? result.data.error : "Type at least 2 characters",
+          );
+          setResults([]);
+          return;
+        }
+        if (!result.ok || !Array.isArray(result.data)) {
+          setSearchIsError(true);
+          setSearchMessage("Search failed. Please try again.");
+          setResults([]);
+          return;
+        }
+        if (result.data.length === 0) {
+          setSearchIsError(false);
+          setSearchMessage("No companies found. Try part of the name, or the company number.");
+          setResults([]);
+          return;
+        }
+        setSearchIsError(false);
+        setSearchMessage("");
+        setResults(result.data);
+      })
+      .catch(() => {
+        if (requestId !== searchRequest.current) {
+          return;
+        }
+        setSearchIsError(true);
+        setSearchMessage("Search failed. Please try again.");
+        setResults([]);
+      });
+  }
+
+  function chooseCompany(companyNumber) {
+    setResults([]);
+    setSearchMessage("");
+    setSearchIsError(false);
+    runModel(companyNumber);
   }
 
   return (
@@ -95,50 +129,39 @@ export default function App() {
         <img src={logo} alt="Company Health Tracker" width="32" height="32" />
         <h1>Company Health Tracker</h1>
       </header>
-      {loadError ? (
-        <p className="message error">{loadError}</p>
-      ) : items === null ? (
-        <p className="message">Loading…</p>
-      ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>Company number</th>
-              <th>Company</th>
-              <th>Incorporated</th>
-              <th>Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((item) => (
-              <tr key={item.company_number}>
-                <td>{cellText(item.company_number)}</td>
-                <td>{cellText(item.company_name)}</td>
-                <td>{cellText(item.incorporated)}</td>
-                <td className={statusClassName(item.status_today)}>
-                  {cellText(item.status_today)}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-
-      <section className="check-section">
-        <h2>Check a company before offering credit</h2>
-        <label htmlFor="company-number">Company number</label>{" "}
+      <h2>Check a customer</h2>
+      <form className="search-form" onSubmit={onSearch}>
+        <label htmlFor="company-search">Company name or number</label>
         <input
-          type="text"
-          id="company-number"
-          placeholder="e.g. 10195922"
-          value={companyNumber}
-          onChange={(event) => setCompanyNumber(event.target.value)}
-        />{" "}
-        <button type="button" onClick={runModel}>
-          Run model
-        </button>
-        <p className={checkIsError ? "check-result error" : "check-result"}>{checkMessage}</p>
-      </section>
+          id="company-search"
+          type="search"
+          placeholder="e.g. pizza, or 10195922"
+          autoComplete="off"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+        <button type="submit">Search</button>
+      </form>
+      {searchMessage ? (
+        <p className={searchIsError ? "message error" : "message"}>{searchMessage}</p>
+      ) : null}
+      <ul className="search-results">
+        {results.map((item) => (
+          <li key={item.company_number}>
+            <button type="button" className="result-button" onClick={() => chooseCompany(item.company_number)}>
+              <strong>{item.company_name}</strong>
+              <span className="result-meta">
+                {item.company_number} · {item.status_today} · incorporated {item.incorporated}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div className="result-area">
+        {checkMessage ? (
+          <p className={checkIsError ? "check-result error" : "check-result"}>{checkMessage}</p>
+        ) : null}
+      </div>
     </>
   );
 }

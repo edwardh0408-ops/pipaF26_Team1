@@ -40,32 +40,50 @@ h1 {
   color: #9b1c1c;
 }
 
-table {
+.search-results {
+  list-style: none;
+  padding: 0;
+  margin: 0.75rem 0;
+}
+
+.result-button {
   width: 100%;
-  border-collapse: collapse;
-}
-
-th,
-td {
   text-align: left;
-  padding: 0.5rem 0.75rem;
-  border-bottom: 1px solid #d0d0d0;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid #d0d0d0;
+  background: #fff;
+  font: inherit;
+  cursor: pointer;
+  margin-bottom: 0.4rem;
+  border-radius: 6px;
 }
 
-th {
-  border-bottom: 2px solid #1a1a1a;
+.result-button:hover,
+.result-button:focus-visible {
+  border-color: #1a1a1a;
 }
 
-.status-active {
-  color: green;
+.result-meta {
+  display: block;
+  font-size: 0.85rem;
+  color: #555;
 }
 
-.status-liquidation {
-  color: orange;
+.search-form {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
 }
 
-.status-dissolved {
-  color: gray;
+.search-form input {
+  flex: 1 1 14rem;
+  padding: 0.45rem 0.6rem;
+  font: inherit;
+}
+
+.search-form button {
+  padding: 0.45rem 0.9rem;
+  font: inherit;
 }
 
 .check-section {
