@@ -38,6 +38,54 @@ function RiskCard({ data }) {
           {confidence.reasons.join("; ").toLowerCase()}). Ask for more information before offering credit.
         </p>
       ) : null}
+      <section className="reasons">
+        <h4>Why this score</h4>
+        <p className="muted small">
+          Points show how far each sign moved this company&apos;s chance away from the average company (
+          {Math.round(data.average_probability * 100)}%). Signs as of {data.as_of_date}.
+        </p>
+        {data.reasons.raising.length === 0 && data.reasons.lowering.length === 0 ? (
+          <p>No single sign moved this score much. It is close to the average company.</p>
+        ) : (
+          <>
+            {data.reasons.raising.length > 0 ? (
+              <>
+                <h5>Raising the risk</h5>
+                <ul>
+                  {data.reasons.raising.map((sign) => (
+                    <li key={sign.key}>
+                      <span className="chip chip-up">+{sign.effect_points} pts</span> {sign.text}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
+            {data.reasons.lowering.length > 0 ? (
+              <>
+                <h5>Lowering the risk</h5>
+                <ul>
+                  {data.reasons.lowering.map((sign) => (
+                    <li key={sign.key}>
+                      <span className="chip chip-down">{sign.effect_points} pts</span> {sign.text}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
+          </>
+        )}
+        <p className="muted small">
+          Some signs work differently from what you might expect. In our data, companies that got a
+          strike-off warning and then caught up on filings usually kept trading, while the companies
+          that went insolvent were often older, on-time filers. If a reason looks wrong to you, tell
+          us.
+        </p>
+        <p>
+          <a href={data.companies_house_url} target="_blank" rel="noopener noreferrer">
+            Check the official record on Companies House ↗
+          </a>
+        </p>
+      </section>
       <p>
         Recommendation: <strong>{data.decision}</strong>
       </p>

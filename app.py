@@ -88,6 +88,122 @@ def sic_and_count(row):
     return row
 
 
+REASON_GROUPS = {
+    "accounts_recency": ["no_accounts_yet", "days_since_accounts", "accounts_overdue"],
+    "accounts_lateness": ["avg_days_late", "max_days_late"],
+    "track_record": ["log_age", "log_accounts_filings", "log_filings_total", "filings_per_year"],
+    "strike_off": ["strike_off_warnings"],
+    "directors": ["directors_active", "director_resignations_12m", "director_appointments_12m"],
+    "secured_debt": ["has_charge", "charges_outstanding"],
+    "address": ["address_changes"],
+    "sector": ["licensed_restaurant", "takeaway", "pub_or_bar", "multi_sic"],
+    "location": ["scotland_or_ni"],
+    "accounts_type": ["micro_entity", "dormant", "full_or_small"],
+}
+
+SECTOR_NAMES = {
+    "56101": "Licensed restaurant",
+    "56102": "Unlicensed restaurant or café",
+    "56103": "Takeaway",
+    "56210": "Event catering",
+    "56290": "Other food service",
+    "56301": "Licensed club",
+    "56302": "Pub or bar",
+}
+
+JURISDICTIONS = {
+    "england-wales": "Registered in England and Wales",
+    "scotland": "Registered in Scotland",
+    "northern-ireland": "Registered in Northern Ireland",
+}
+
+
+def plural(n, word):
+    n = int(n)
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+def lateness(days):
+    days = float(days)
+    if days > 0:
+        return f"{days:.0f} days late"
+    if days < 0:
+        return f"{-days:.0f} days early"
+    return "on time"
+
+
+def reason_text(key, row):
+    """One sentence per sign, using the company's own numbers."""
+    if key == "accounts_recency":
+        days = row["days_since_last_accounts"]
+        if int(row["accounts_filings"]) == 0 or days is None:
+            return "No accounts filed yet"
+        if float(days) > 640:
+            return f"Accounts look overdue: last filed {float(days):.0f} days before {format_incorporated(row['as_of_date'])}"
+        return f"Last accounts filed {float(days):.0f} days before {format_incorporated(row['as_of_date'])}"
+    if key == "accounts_lateness":
+        if row["avg_days_late_accounts"] is None:
+            return "No filing-lateness history yet"
+        return (
+            f"Accounts filed {lateness(row['avg_days_late_accounts'])} on average "
+            f"(worst: {lateness(row['max_days_late_accounts'])})"
+        )
+    if key == "track_record":
+        age = float(row["age_years"])
+        age_text = "Less than 1 year old" if age < 1 else f"{age:.1f} years old"
+        return (
+            f"{age_text}, {plural(row['accounts_filings'], 'set')} of accounts, "
+            f"{plural(row['filings_total'], 'filing')} in total"
+        )
+    if key == "strike_off":
+        n = int(row["strike_off_warnings"])
+        return "No strike-off warnings in the Gazette" if n == 0 else f"{plural(n, 'strike-off warning')} in the Gazette"
+    if key == "directors":
+        return (
+            f"{plural(row['directors_active'], 'active director')}; "
+            f"{int(row['director_resignations_12m'])} resigned and "
+            f"{int(row['director_appointments_12m'])} appointed in the last 12 months"
+        )
+    if key == "secured_debt":
+        created = int(row["charges_created"])
+        if created == 0:
+            return "No secured loans (charges) registered"
+        return f"{plural(created, 'secured loan')} registered, {int(row['charges_outstanding'])} still outstanding"
+    if key == "address":
+        n = int(row["address_changes"])
+        return "Registered office has never moved" if n == 0 else f"Registered office moved {plural(n, 'time')}"
+    if key == "sector":
+        name = SECTOR_NAMES.get(row["sic_1"], f"Industry code {row['sic_1']}")
+        n = int(row["n_sic_codes"])
+        return name if n <= 1 else f"{name} ({n} industry codes)"
+    if key == "location":
+        return JURISDICTIONS.get(row["jurisdiction"], f"Registered in {row['jurisdiction']}")
+    if key == "accounts_type":
+        kind = row["last_accounts_type"]
+        if kind is None:
+            return "No accounts filed yet"
+        if kind == "micro-entity":
+            return "Files micro-entity accounts (the smallest size band)"
+        if kind == "dormant":
+            return "Last accounts were dormant (not trading)"
+        return f"Last accounts type: {kind.replace('-', ' ')}"
+    raise ValueError(key)
+
+
+def reasons(row, contributions):
+    """Signs that moved this company's chance up or down by at least 0.5 points."""
+    signs = []
+    for key, features in REASON_GROUPS.items():
+        effect = 100 * sum(contributions[name] for name in features)
+        if abs(effect) >= 0.5:
+            signs.append({"key": key, "text": reason_text(key, row), "effect_points": round(effect, 1)})
+    signs.sort(key=lambda s: abs(s["effect_points"]), reverse=True)
+    return {
+        "raising": [s for s in signs if s["effect_points"] > 0][:4],
+        "lowering": [s for s in signs if s["effect_points"] < 0][:3],
+    }
+
+
 def confidence(row):
     """Warn when the score rests on very little information."""
     reasons = []
@@ -172,6 +288,9 @@ def api_predict():
             "prediction": "higher_risk" if higher_risk else "lower_risk",
             "decision": "Ask for payment upfront" if higher_risk else "Offer 60-day payment terms",
             "confidence": confidence(row),
+            "reasons": reasons(row, contributions),
+            "average_probability": round(model_v2.AVERAGE_PROBABILITY, 4),
+            "companies_house_url": f"https://find-and-update.company-information.service.gov.uk/company/{row['company_number']}/filing-history",
         }
     )
 
