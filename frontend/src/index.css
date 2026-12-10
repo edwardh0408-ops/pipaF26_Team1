@@ -104,3 +104,92 @@ h1 {
 .check-result {
   margin-top: 0.75rem;
 }
+
+.tagline {
+  margin: -0.75rem 0 1.25rem;
+  color: #555;
+}
+
+.muted {
+  color: #555;
+}
+
+.risk-card {
+  border: 1px solid #d0d0d0;
+  border-radius: 8px;
+  padding: 1rem;
+  margin-top: 1rem;
+}
+
+.risk-card h3 {
+  margin: 0 0 0.25rem;
+}
+
+.risk-card p {
+  overflow-wrap: anywhere;
+}
+
+.status-warning {
+  color: #b42318;
+}
+
+.score-row {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 1rem 0;
+}
+
+.band {
+  width: 3.5rem;
+  height: 3.5rem;
+  flex: 0 0 3.5rem;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2rem;
+  font-weight: bold;
+  color: #fff;
+}
+
+.band-A {
+  background: #1a7f37;
+}
+
+.band-B {
+  background: #3f7f2a;
+}
+
+.band-C {
+  background: #8a6100;
+}
+
+.band-D {
+  background: #b54708;
+}
+
+.band-E {
+  background: #b42318;
+}
+
+.band-label {
+  font-weight: bold;
+  font-size: 1.15rem;
+}
+
+.band-meaning {
+  font-size: 0.85rem;
+}
+
+.confidence-low {
+  border-left: 4px solid #b54708;
+  background: #fff7ed;
+  padding: 0.5rem 0.75rem;
+}
+
+.card-footer {
+  font-size: 0.8rem;
+  margin-bottom: 0;
+}

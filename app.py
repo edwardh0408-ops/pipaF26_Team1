@@ -88,6 +88,18 @@ def sic_and_count(row):
     return row
 
 
+def confidence(row):
+    """Warn when the score rests on very little information."""
+    reasons = []
+    if int(row["accounts_filings"]) == 0:
+        reasons.append("No accounts filed yet")
+    if float(row["age_years"]) < 1.5:
+        reasons.append("Company is less than 18 months old")
+    if int(row["filings_total"]) < 5:
+        reasons.append("Fewer than 5 filings on record")
+    return {"level": "low" if reasons else "normal", "reasons": reasons}
+
+
 @app.route("/", defaults={"filename": ""})
 @app.route("/<path:filename>")
 def frontend(filename):
@@ -159,6 +171,7 @@ def api_predict():
             "band": model_v2.band(probability),
             "prediction": "higher_risk" if higher_risk else "lower_risk",
             "decision": "Ask for payment upfront" if higher_risk else "Offer 60-day payment terms",
+            "confidence": confidence(row),
         }
     )
 

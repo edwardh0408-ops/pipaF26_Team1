@@ -1,7 +1,53 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import logo from "./assets/logo.svg";
 
 const COMPANY_NUMBER = /^[A-Za-z]{0,2}\d{6,8}$/;
+
+const BANDS = {
+  A: { label: "Very low risk", meaning: "Safer than 80% of the companies RedFlag has studied." },
+  B: { label: "Low risk", meaning: "Safer than 60% of the companies RedFlag has studied." },
+  C: { label: "Medium risk", meaning: "In the middle fifth of the companies RedFlag has studied." },
+  D: { label: "High risk", meaning: "Riskier than 60% of the companies RedFlag has studied." },
+  E: { label: "Very high risk", meaning: "Riskier than 80% of the companies RedFlag has studied." },
+};
+
+function RiskCard({ data }) {
+  const band = BANDS[data.band] || { label: "", meaning: "" };
+  const active = data.status_today === "active";
+  const confidence = data.confidence;
+  return (
+    <article className="risk-card">
+      <h3>{data.company_name}</h3>
+      <p className="muted">
+        {data.company_number} · Companies House status today:{" "}
+        {active ? data.status_today : <strong className="status-warning">{data.status_today}</strong>} ·
+        incorporated {data.incorporated}
+        {active ? null : " This company is no longer trading normally."}
+      </p>
+      <div className="score-row">
+        <div className={"band band-" + data.band}>{data.band}</div>
+        <div>
+          <div className="band-label">{band.label}</div>
+          <div>{Math.round(data.probability * 100)}% chance this company ends in insolvency or is struck off.</div>
+          <div className="muted band-meaning">{band.meaning}</div>
+        </div>
+      </div>
+      {confidence && confidence.level === "low" ? (
+        <p className="confidence-low">
+          <strong>Low confidence:</strong> this score is based on very little information (
+          {confidence.reasons.join("; ").toLowerCase()}). Ask for more information before offering credit.
+        </p>
+      ) : null}
+      <p>
+        Recommendation: <strong>{data.decision}</strong>
+      </p>
+      <p className="muted card-footer">
+        Based on Companies House records up to {data.as_of_date}. Percentages come from a sample where about a
+        third of companies failed, so compare companies by band rather than reading the % as exact.
+      </p>
+    </article>
+  );
+}
 
 export default function App() {
   const [query, setQuery] = useState("");
@@ -10,18 +56,28 @@ export default function App() {
   const [searchIsError, setSearchIsError] = useState(false);
   const [checkMessage, setCheckMessage] = useState("");
   const [checkIsError, setCheckIsError] = useState(false);
+  const [card, setCard] = useState(null);
+  const resultRef = useRef(null);
   const searchRequest = useRef(0);
   const predictRequest = useRef(0);
+
+  useEffect(() => {
+    if (card) {
+      resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [card]);
 
   function runModel(number) {
     const trimmed = String(number ?? "").trim();
     if (trimmed === "") {
+      setCard(null);
       setCheckIsError(true);
       setCheckMessage("Enter a company number.");
       return;
     }
 
     const requestId = ++predictRequest.current;
+    setCard(null);
     setCheckIsError(false);
     setCheckMessage("Running model…");
 
@@ -42,11 +98,9 @@ export default function App() {
           );
           return;
         }
-        const data = result.data;
         setCheckIsError(false);
-        setCheckMessage(
-          `${data.company_name}: risk band ${data.band} (${Math.round(data.probability * 100)}% chance of insolvency or strike-off, data as of ${data.as_of_date}). Decision: ${data.decision}.`,
-        );
+        setCheckMessage("");
+        setCard(result.data);
       })
       .catch(() => {
         if (requestId !== predictRequest.current) {
@@ -126,9 +180,10 @@ export default function App() {
   return (
     <>
       <header className="page-header">
-        <img src={logo} alt="Company Health Tracker" width="32" height="32" />
-        <h1>Company Health Tracker</h1>
+        <img src={logo} alt="RedFlag" width="32" height="32" />
+        <h1>RedFlag</h1>
       </header>
+      <p className="tagline">Check a UK company before you give it credit.</p>
       <h2>Check a customer</h2>
       <form className="search-form" onSubmit={onSearch}>
         <label htmlFor="company-search">Company name or number</label>
@@ -157,10 +212,11 @@ export default function App() {
           </li>
         ))}
       </ul>
-      <div className="result-area">
+      <div className="result-area" ref={resultRef}>
         {checkMessage ? (
           <p className={checkIsError ? "check-result error" : "check-result"}>{checkMessage}</p>
         ) : null}
+        {card ? <RiskCard data={card} /> : null}
       </div>
     </>
   );

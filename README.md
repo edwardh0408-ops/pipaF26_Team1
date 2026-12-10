@@ -1,6 +1,6 @@
-# Company Health Tracker
+# RedFlag
 
-Company Health Tracker helps a supplier decide whether to offer a UK restaurant or café credit terms. You search for a company by name or number and check it in one click. The backend runs model v2 on that company’s latest public-record snapshot, estimates the chance it ends in insolvency or compulsory strike-off, and turns that into a decision: **offer 60-day payment terms** or **ask for payment upfront**.
+RedFlag helps a supplier decide whether to offer a UK restaurant or café credit terms. You search for a company by name or number and check it in one click. The backend runs model v2 on that company’s latest public-record snapshot, estimates the chance it ends in insolvency or compulsory strike-off, and turns that into a decision: **offer 60-day payment terms** or **ask for payment upfront**.
 
 **Model.** `model_v2.json` is the fitted v2 random forest (100 trees, depth 4) exported by `train_v2.py` in the model repo. `model_v2.py` turns a company's latest snapshot into the 24 model features and walks the trees. It returns the chance the company ends in insolvency or compulsory strike-off, plus how much each feature moved that chance. There is no fitting or evaluation code in this repo. To update the model, run `python train_v2.py` in the model repo and copy `outputs/v2_model.json` here unchanged.
 
@@ -72,7 +72,7 @@ On Railway, the Docker image builds the React app in a Node stage, copies that b
 
 ### `GET /`
 
-Serves the Company Health Tracker page. The page calls `GET /api/search` when you search, and posts to `/api/predict` when you choose a company or enter a full company number.
+Serves the RedFlag page. The page calls `GET /api/search` when you search, and posts to `/api/predict` when you choose a company or enter a full company number.
 
 ### `GET /api/search`
 
@@ -89,8 +89,11 @@ Accepts JSON with a company number, for example `{"company_number": "11837902"}`
 - Runs `model_v2.build_features` and `model_v2.predict`, then applies the decision rule:
   - probability ≥ `threshold_default` (1/3) → **Ask for payment upfront** (`prediction`: `higher_risk`)
   - otherwise → **Offer 60-day payment terms** (`prediction`: `lower_risk`)
-- Returns `company_number`, `company_name`, `status_today`, `incorporated`, `as_of_date`, `probability`, `band`, `prediction`, and `decision`.
+- Returns `company_number`, `company_name`, `status_today`, `incorporated`, `as_of_date`, `probability`, `band`, `prediction`, `decision`, and `confidence`.
+- `confidence` is `{"level": "low" | "normal", "reasons": [...]}`. The level is `low` when the score rests on very little information: no accounts filed yet, the company is less than 18 months old, or fewer than 5 filings on record. Each condition that applies adds one reason.
 - Missing `company_number` → HTTP 400. Company not found, or no snapshot rows → HTTP 404.
+
+**Risk card.** The page shows the result as a card: the company name and its Companies House status today (in red, with a warning, when it is not `active`), an A–E band badge with its label and meaning, the % chance of insolvency or strike-off, a Low confidence notice when `confidence.level` is `low`, the recommendation, and a footer with the data date. Bands compare a company with the others RedFlag has studied (A = safest fifth, E = riskiest fifth).
 
 ## Updating the model
 
