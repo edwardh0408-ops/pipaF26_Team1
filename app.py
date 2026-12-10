@@ -52,9 +52,20 @@ SELECT
     (SELECT sic_code FROM company_sic cs WHERE cs.company_number = c.company_number AND position = 1) AS sic_1,
     (SELECT sic_code FROM company_sic cs WHERE cs.company_number = c.company_number AND position = 2) AS sic_2,
     (SELECT sic_code FROM company_sic cs WHERE cs.company_number = c.company_number AND position = 3) AS sic_3,
-    (SELECT sic_code FROM company_sic cs WHERE cs.company_number = c.company_number AND position = 4) AS sic_4
+    (SELECT sic_code FROM company_sic cs WHERE cs.company_number = c.company_number AND position = 4) AS sic_4,
+    acc.net_assets,
+    acc.current_assets,
+    acc.net_current_assets,
+    acc.cash,
+    acc.employees,
+    acc.prior_net_assets
 FROM company c
 JOIN company_snapshot s ON s.company_number = c.company_number
+LEFT JOIN LATERAL (
+    SELECT * FROM company_accounts a
+    WHERE a.company_number = c.company_number AND a.filed_on <= s.as_of_date
+    ORDER BY a.filed_on DESC, a.made_up_date DESC NULLS LAST LIMIT 1
+) acc ON TRUE
 WHERE c.company_number = %s
 ORDER BY s.as_of_date DESC
 LIMIT 1
@@ -99,6 +110,10 @@ REASON_GROUPS = {
     "sector": ["licensed_restaurant", "takeaway", "pub_or_bar", "multi_sic"],
     "location": ["scotland_or_ni"],
     "accounts_type": ["micro_entity", "dormant", "full_or_small"],
+    "finances": [
+        "has_financials", "slog_net_assets", "negative_net_assets", "slog_net_current_assets",
+        "current_ratio", "slog_cash", "cash_to_current_liabilities", "net_assets_change", "employees",
+    ],
 }
 
 SECTOR_NAMES = {
@@ -187,7 +202,26 @@ def reason_text(key, row):
         if kind == "dormant":
             return "Last accounts were dormant (not trading)"
         return f"Last accounts type: {kind.replace('-', ' ')}"
+    if key == "finances":
+        return finances_text(row)
     raise ValueError(key)
+
+
+def finances_text(row):
+    """Figures from the latest accounts filed by the snapshot date, e.g. 'Net assets £-12,300; cash £4,100'."""
+    x = dict(zip(model_v2.FEATURES, model_v2.build_features(row)))
+    if not x["has_financials"]:
+        return "No financial figures in filed accounts"
+    parts = []
+    if row["net_assets"] is not None:
+        parts.append(f"Net assets £{float(row['net_assets']):,.0f}")
+    if row["cash"] is not None:
+        parts.append(f"cash £{float(row['cash']):,.0f}")
+    if x["current_ratio"] > 0:
+        parts.append(f"current ratio {x['current_ratio']:.1f}")
+    if row["employees"] is not None:
+        parts.append(plural(float(row["employees"]), "employee"))
+    return "; ".join(parts)
 
 
 def reasons(row, contributions):
