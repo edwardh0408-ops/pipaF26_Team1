@@ -27,6 +27,7 @@ export function toCustomer(data) {
     company_name: data.company_name,
     status_today: data.status_today,
     band: data.band,
+    monthly_order_gbp: data.settings ? data.settings.monthly_order_gbp : undefined,
     display_band: data.display_band === undefined ? data.band : data.display_band,
     override: data.override || null,
     probability: data.probability,
@@ -39,6 +40,11 @@ export function toCustomer(data) {
 export function riskOrder(a, b) {
   const rank = (c) => (c.override === "not_trading" ? 0 : c.override === "never_filed" ? 1 : 2);
   return rank(a) - rank(b) || b.probability - a.probability;
+}
+
+/** Customers to look at first: already failed, never filed, or upfront payment only. */
+export function needsAttention(c) {
+  return c.override === "not_trading" || c.override === "never_filed" || c.decision === "Ask for payment upfront";
 }
 
 export const CustomersContext = createContext(null);

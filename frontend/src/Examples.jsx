@@ -43,7 +43,7 @@ export default function Examples({ onSelect, title = "Try an example:" }) {
         {companies.map((c) => (
           <li key={c.company_number}>
             <button type="button" className="example-chip" onClick={() => onSelect(c.company_number)}>
-              {c.company_name}
+              <span className="example-name">{c.company_name}</span>
               <span className={c.status_today === "active" ? "chip-status" : "chip-status chip-status-failed"}>
                 {formatStatus(c.status_today)}
               </span>

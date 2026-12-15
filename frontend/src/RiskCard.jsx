@@ -108,7 +108,7 @@ function Reasons({ data }) {
   const average = Math.round(data.average_probability * 100);
 
   return (
-    <section className="card-section">
+    <section className="card-section reasons-section">
       <h4>Why this score</h4>
       <p className="muted small">
         What pushed this company&apos;s chance up or down compared with the average company.{" "}
@@ -166,20 +166,19 @@ function Reasons({ data }) {
 
 function Terms({ data }) {
   return (
-    <section className="card-section">
+    <section className="card-section terms-section">
       <div className="callout">
         <CheckCircle2 size={22} aria-hidden="true" />
         <div>
           <span className="callout-kicker">Recommended</span>
           <p className="callout-title">{data.decision}</p>
+          {data.override ? (
+            <p className="callout-note">
+              There is so little on record that RedFlag won&apos;t recommend more lenient terms than this.
+            </p>
+          ) : null}
         </div>
       </div>
-      {data.override ? (
-        <p className="muted small">
-          Because there is so little on record, RedFlag won&apos;t recommend more lenient terms than this, even where
-          the table shows a lower expected cost.
-        </p>
-      ) : null}
       <details className="see-why">
         <summary>See why: expected cost of each option</summary>
         <div className="table-scroll">
@@ -219,7 +218,7 @@ function Terms({ data }) {
   );
 }
 
-export default function RiskCard({ data }) {
+export default function RiskCard({ data, actions = null }) {
   const shownBand = data.display_band === undefined ? data.band : data.display_band;
   const band = BANDS[shownBand] || { label: "", meaning: "" };
   const active = data.status_today === "active";
@@ -227,16 +226,19 @@ export default function RiskCard({ data }) {
 
   return (
     <article className="risk-card card">
-      <GuardrailBanner data={data} />
-      <header className="card-head">
-        <div>
-          <h3>{data.company_name}</h3>
+      <header className="card-head company-head">
+        <div className="company-head-text">
+          <div className="company-head-title">
+            <h3>{data.company_name}</h3>
+            <span className={active ? "pill pill-good" : "pill pill-bad"}>{formatStatus(data.status_today)}</span>
+          </div>
           <p className="muted small">
             {data.company_number} · incorporated {formatDate(data.incorporated)}
           </p>
         </div>
-        <span className={active ? "pill pill-good" : "pill pill-bad"}>{formatStatus(data.status_today)}</span>
+        {actions}
       </header>
+      {notTrading ? null : <GuardrailBanner data={data} />}
 
       {notTrading ? (
         <section className="card-section">
@@ -245,14 +247,17 @@ export default function RiskCard({ data }) {
             <div>
               <span className="callout-kicker">Recommendation</span>
               <p className="callout-title">{data.decision}</p>
+              <p className="callout-note">
+                Companies House lists this company as {formatStatus(data.status_today).toLowerCase()}, so the failure
+                has already happened. For reference only: the model&apos;s score from the last records was{" "}
+                {Math.round(data.probability * 100)}%.
+              </p>
             </div>
           </div>
-          <p className="muted small">
-            For reference only: the model&apos;s score from the last records was {Math.round(data.probability * 100)}%.
-          </p>
         </section>
       ) : (
         <>
+          <div className="verdict">
           <section className="grade-row">
             {shownBand ? (
               <>
@@ -288,6 +293,7 @@ export default function RiskCard({ data }) {
           </section>
           {shownBand ? <BandScale band={shownBand} /> : null}
           <Terms data={data} />
+          </div>
           <Reasons data={data} />
         </>
       )}
