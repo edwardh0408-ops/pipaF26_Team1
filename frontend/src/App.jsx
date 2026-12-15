@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import logo from "./assets/logo.svg";
 import BulkScreen from "./BulkScreen";
+import Examples from "./Examples";
 import { formatDate, formatStatus, isCompanyNumber, normaliseNumber } from "./format";
 
 const SETTINGS_KEY = "redflag-settings";
@@ -147,6 +148,9 @@ function RiskCard({ data }) {
   const confidence = data.confidence;
   return (
     <article className="risk-card">
+      <p className="freshness">
+        Data as of {formatDate(data.as_of_date)} · refresh on our roadmap
+      </p>
       <h3>{data.company_name}</h3>
       <p className="muted">
         {data.company_number} · Companies House status today:{" "}
@@ -262,6 +266,7 @@ export default function App() {
   const [listOpen, setListOpen] = useState(false);
   const [searchMessage, setSearchMessage] = useState("");
   const [searchIsError, setSearchIsError] = useState(false);
+  const [noMatch, setNoMatch] = useState("");
   const [checkMessage, setCheckMessage] = useState("");
   const [checkIsError, setCheckIsError] = useState(false);
   const [card, setCard] = useState(null);
@@ -277,6 +282,7 @@ export default function App() {
   const predictRequest = useRef(0);
   const [modelInfo, setModelInfo] = useState(null);
   const errors = settingErrors(settings);
+  const coverage = modelInfo ? `${modelInfo.training_companies} UK hospitality businesses` : "a sample of UK hospitality businesses";
 
   useEffect(() => {
     fetch("/api/model")
@@ -327,6 +333,7 @@ export default function App() {
   function onQueryChange(value) {
     setQuery(value);
     setSearchIsError(false);
+    setNoMatch("");
     const q = value.trim();
     if (q.length < 2 || isCompanyNumber(q)) {
       // Too short, or a company number (checked on Enter): no live list.
@@ -372,7 +379,7 @@ export default function App() {
           setCheckIsError(true);
           setCheckMessage(
             result.status === 404
-              ? `We have no data for company ${companyNumber}.`
+              ? `We don't have company ${companyNumber} in our sample yet. RedFlag currently covers ${coverage}.`
               : "Something went wrong checking this company. Please try again.",
           );
           return;
@@ -422,14 +429,17 @@ export default function App() {
           return;
         }
         if (result.data.length === 0) {
+          // PRD-16: say honestly what we cover, then offer examples.
           setSearchIsError(false);
-          setSearchMessage("No companies found. Try part of the name, or the company number.");
+          setSearchMessage("");
+          setNoMatch(q);
           setResults([]);
           setListOpen(false);
           return;
         }
         setSearchIsError(false);
         setSearchMessage("");
+        setNoMatch("");
         setResults(result.data);
         setListOpen(true);
       })
@@ -454,6 +464,7 @@ export default function App() {
     setCheckMessage("");
     setCheckIsError(false);
 
+    setNoMatch("");
     if (isCompanyNumber(q)) {
       searchRequest.current += 1;
       setResults([]);
@@ -476,6 +487,7 @@ export default function App() {
 
   function chooseCompany(companyNumber) {
     searchRequest.current += 1;
+    setNoMatch("");
     setResults([]);
     setListOpen(false);
     setActiveIndex(-1);
@@ -510,8 +522,11 @@ export default function App() {
         <img src={logo} alt="RedFlag" width="32" height="32" />
         <h1>RedFlag</h1>
       </header>
-      <p className="tagline">Check a UK company before you give it credit.</p>
-      <h2>Check a customer</h2>
+      <p className="tagline">Check a UK restaurant, café, pub or takeaway before you give it credit.</p>
+      <h2>Check a UK restaurant, café, pub or takeaway</h2>
+      <p className="muted small coverage">
+        Currently covers {coverage} from our research sample. Live coverage of all UK companies is on our roadmap.
+      </p>
       <details className="settings">
         <summary>Your numbers (used for the recommended terms)</summary>
         {SETTING_FIELDS.map((field) => (
@@ -575,7 +590,15 @@ export default function App() {
         {searchMessage ? (
           <p className={searchIsError ? "message error" : "message"}>{searchMessage}</p>
         ) : null}
+        {noMatch ? (
+          <p className="message">
+            We don&apos;t have &ldquo;{noMatch}&rdquo; in our sample yet. RedFlag currently covers {coverage}.
+          </p>
+        ) : null}
       </div>
+      {!card ? (
+        <Examples onSelect={chooseCompany} title={noMatch ? "Try one of these:" : "Try an example:"} />
+      ) : null}
       {showList ? (
         <ul className="search-results" id="search-results" role="listbox" aria-label="Matching companies">
           {results.map((item, index) => (
