@@ -87,6 +87,14 @@ ORDER BY s.as_of_date DESC
 LIMIT 1
 """
 
+# PRD-17: the same row for many companies in one round trip (latest snapshot per company).
+BATCH_FEATURES_QUERY = (
+    FEATURES_QUERY.replace("SELECT\n    c.company_number,", "SELECT DISTINCT ON (c.company_number)\n    c.company_number,", 1)
+    .replace("WHERE c.company_number = %s\nORDER BY s.as_of_date DESC\nLIMIT 1", "WHERE c.company_number = ANY(%s)\nORDER BY c.company_number, s.as_of_date DESC")
+)
+assert "DISTINCT ON" in BATCH_FEATURES_QUERY and "ANY(%s)" in BATCH_FEATURES_QUERY
+BATCH_LIMIT = 200
+
 
 def get_database_url():
     database_url = os.environ.get("DATABASE_URL")
@@ -392,14 +400,48 @@ def reasons(row, contributions, probability):
     }
 
 
-DEFAULT_SETTINGS = {"monthly_order_gbp": 4500.0, "gross_margin_pct": 28.0, "walkaway_pct": 30.0}
-SETTING_RANGES = {"monthly_order_gbp": (100, 1_000_000), "gross_margin_pct": (1, 90), "walkaway_pct": (0, 100)}
-TERMS = [  # (label, months of orders owed if they fail, share of walk-away)
+DEFAULT_SETTINGS = {
+    "monthly_order_gbp": 4500.0,
+    "gross_margin_pct": 28.0,
+    "walkaway_pct": 30.0,
+    # PRD-18: of the good customers who'd leave over upfront payment, the share who'd also
+    # leave over 30-day terms / over a 50% deposit. Defaults keep the original 1/3 and 2/3.
+    "walkaway_30day_share_pct": 100 / 3,
+    "walkaway_deposit_share_pct": 200 / 3,
+}
+SETTING_RANGES = {
+    "monthly_order_gbp": (100, 1_000_000),
+    "gross_margin_pct": (1, 90),
+    "walkaway_pct": (0, 100),
+    "walkaway_30day_share_pct": (0, 100),
+    "walkaway_deposit_share_pct": (0, 100),
+}
+TERMS = [  # (label, months of orders owed if they fail, setting with its share of walk-away, or a fixed share)
     ("Offer 60-day terms", 2.0, 0.0),
-    ("Offer 30-day terms", 1.0, 1 / 3),
-    ("Take a 50% deposit, 30 days on the rest", 0.5, 2 / 3),
+    ("Offer 30-day terms", 1.0, "walkaway_30day_share_pct"),
+    ("Take a 50% deposit, 30 days on the rest", 0.5, "walkaway_deposit_share_pct"),
     ("Ask for payment upfront", 0.0, 1.0),
 ]
+
+
+def assumptions(settings):
+    """PRD-18: every assumption behind the expected costs, in plain English."""
+    walkaway = settings["walkaway_pct"]
+    share_30 = settings["walkaway_30day_share_pct"]
+    share_dep = settings["walkaway_deposit_share_pct"]
+    order = settings["monthly_order_gbp"]
+    return [
+        f"This customer orders about £{order:,.0f} a month.",
+        f"Your gross margin is {settings['gross_margin_pct']:g}%. Lost profit is counted over 12 months.",
+        f"If the customer fails, you lose what they owe: 2 months of orders on 60-day terms, "
+        f"1 month on 30-day terms, half a month with a 50% deposit, nothing if they pay upfront.",
+        f"If you ask for payment upfront, {walkaway:g}% of good customers will go elsewhere.",
+        f"If you ask for 30-day terms, {share_30:.0f}% of those customers will leave "
+        f"({walkaway * share_30 / 100:.1f}% of good customers).",
+        f"If you ask for a 50% deposit, {share_dep:.0f}% of those customers will leave "
+        f"({walkaway * share_dep / 100:.1f}% of good customers).",
+        "60-day terms lose no customers.",
+    ]
 
 
 def read_settings(body):
@@ -427,6 +469,8 @@ def recommend_terms(probability, settings, strictest_allowed=0):
     walkaway = settings["walkaway_pct"] / 100
     options = []
     for label, months_owed, walk_share in TERMS:
+        if isinstance(walk_share, str):
+            walk_share = settings[walk_share] / 100
         cost = probability * months_owed * order + (1 - probability) * walk_share * walkaway * yearly_profit
         options.append({"option": label, "expected_cost_gbp": round(cost, 2)})
     best = options[strictest_allowed]
@@ -569,6 +613,11 @@ def api_predict():
     if row is None:
         return jsonify({"error": f"No snapshot data for company {company_number}"}), 404
 
+    return jsonify(score(row, settings))
+
+
+def score(row, settings):
+    """Model + guardrails + recommended terms for one database row (shared by predict and predict_batch)."""
     row = sic_and_count(row)
     probability, contributions = model_v2.predict(model_v2.build_features(row))
     higher_risk = probability >= model_v2.MODEL["threshold_default"]
@@ -583,27 +632,78 @@ def api_predict():
         display_band = None
     elif override in ("never_filed", "limited_data"):
         display_band = None
-    return jsonify(
-        {
-            "company_number": row["company_number"],
-            "company_name": row["company_name"],
-            "status_today": row["status_today"],
-            "incorporated": format_incorporated(row["incorporated"]),
-            "as_of_date": format_incorporated(row["as_of_date"]),
-            "probability": round(probability, 4),
-            "band": band,
-            "display_band": display_band,
-            "override": override,
-            "prediction": "higher_risk" if higher_risk else "lower_risk",
-            "decision": decision,
-            "options": options,
-            "settings": settings,
-            "confidence": confidence_info,
-            "reasons": reasons(row, contributions, probability),
-            "average_probability": round(model_v2.AVERAGE_PROBABILITY, 4),
-            "companies_house_url": f"https://find-and-update.company-information.service.gov.uk/company/{row['company_number']}/filing-history",
-        }
-    )
+    return {
+        "company_number": row["company_number"],
+        "company_name": row["company_name"],
+        "status_today": row["status_today"],
+        "incorporated": format_incorporated(row["incorporated"]),
+        "as_of_date": format_incorporated(row["as_of_date"]),
+        "probability": round(probability, 4),
+        "band": band,
+        "display_band": display_band,
+        "override": override,
+        "prediction": "higher_risk" if higher_risk else "lower_risk",
+        "decision": decision,
+        "options": options,
+        "settings": settings,
+        "assumptions": assumptions(settings),
+        "confidence": confidence_info,
+        "reasons": reasons(row, contributions, probability),
+        "average_probability": round(model_v2.AVERAGE_PROBABILITY, 4),
+        "companies_house_url": f"https://find-and-update.company-information.service.gov.uk/company/{row['company_number']}/filing-history",
+    }
+
+
+@app.route("/api/predict_batch", methods=["POST"])
+def api_predict_batch():
+    """PRD-17: score up to BATCH_LIMIT companies in one request and one database query.
+
+    Body: {"companies": ["12033759", {"company_number": "SC507869", "monthly_order_gbp": 900}, ...],
+           "settings": {...}}  (settings as in /api/predict; a per-company monthly order overrides it)
+    """
+    body = request.get_json(silent=True)
+    items = body.get("companies") if isinstance(body, dict) else None
+    if not isinstance(items, list) or not items:
+        return jsonify({"error": "companies must be a non-empty list"}), 400
+    if len(items) > BATCH_LIMIT:
+        return jsonify({"error": f"At most {BATCH_LIMIT} companies per request"}), 400
+    settings, error = read_settings(body)
+    if error:
+        return jsonify({"error": error}), 400
+
+    wanted = []  # (company_number, settings for that company), in the order given
+    for i, item in enumerate(items):
+        own = {}
+        if isinstance(item, dict):
+            number = item.get("company_number")
+            if "monthly_order_gbp" in item:
+                own["monthly_order_gbp"] = item["monthly_order_gbp"]
+        else:
+            number = item
+        if not isinstance(number, str) or not number.strip():
+            return jsonify({"error": f"companies[{i}] needs a company number"}), 400
+        company_settings = settings
+        if own:
+            company_settings, error = read_settings({"settings": {**settings, **own}})
+            if error:
+                return jsonify({"error": f"companies[{i}]: {error}"}), 400
+        wanted.append((number.strip().upper(), company_settings))
+
+    numbers = sorted({number for number, _ in wanted})
+    with db_cursor() as cur:
+        cur.execute(BATCH_FEATURES_QUERY, (numbers,))
+        rows = {row["company_number"]: row for row in cur.fetchall()}
+
+    results, not_found, seen = [], [], set()
+    for number, company_settings in wanted:
+        if number in seen:
+            continue
+        seen.add(number)
+        if number in rows:
+            results.append(score(rows[number], company_settings))
+        else:
+            not_found.append(number)
+    return jsonify({"results": results, "not_found": not_found, "settings": settings})
 
 
 if __name__ == "__main__":
