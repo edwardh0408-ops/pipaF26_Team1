@@ -2,13 +2,26 @@
 
 [![CI](https://github.com/edwardh0408-ops/pipaF26_Team1/actions/workflows/ci.yml/badge.svg)](https://github.com/edwardh0408-ops/pipaF26_Team1/actions/workflows/ci.yml)
 
+**Live app:** LIVE_URL_HERE
+
 RedFlag helps a supplier decide whether to offer a UK restaurant or café credit terms. You search for a company by name or number and check it in one click. The backend runs model v2 on that company’s latest public-record snapshot, estimates the chance it ends in insolvency or compulsory strike-off, and turns that into a decision: **offer 60-day payment terms** or **ask for payment upfront**.
 
-**Model.** `model_v2.json` is the fitted v2 gradient-boosted trees (XGBoost, 500 trees of depth 2) exported by `train_v2.py` in the model repo. `model_v2.py` turns a company's latest snapshot into the 24 model features and walks the trees from JSON (the app needs no XGBoost). It returns the chance the company ends in insolvency or compulsory strike-off, plus how much each feature moved that chance. There is no fitting or evaluation code in this repo. To update the model, run `python train_v2.py` in the model repo and copy `outputs/v2_model.json` here unchanged.
+**Model.** `model_v2.json` is the fitted v2 gradient-boosted trees (XGBoost, 500 trees of depth 3) exported by `train_v2.py` in the model repo. `model_v2.py` turns a company's latest snapshot into the 33 model features (24 filing-behaviour signals + 9 figures from the filed accounts) and walks the trees from JSON (the app needs no XGBoost). It returns the chance the company ends in insolvency or compulsory strike-off, plus how much each feature moved that chance. There is no fitting or evaluation code in this repo. To update the model, run `python train_v2.py` in the model repo and copy `outputs/v2_model.json` here unchanged.
 
 The model is trained in a separate repository: https://github.com/edwardh0408-ops/PIPAIF26_Team1_Model_v1.
 
 ## Architecture
+
+```mermaid
+flowchart LR
+    CH[Companies House<br/>public records + iXBRL accounts] --> S[Scraper + preprocessing<br/>model repo]
+    S --> T[train_v2.py<br/>XGBoost, 500 trees, depth 3]
+    T -->|v2_model.json copied in| M[model_v2.py<br/>walks the trees from JSON]
+    S --> DB[(PostgreSQL on Railway<br/>company, company_snapshot,<br/>company_sic, company_accounts)]
+    DB --> API[Flask API app.py<br/>guardrails, reasons, terms]
+    M --> API
+    API --> UI[React frontend<br/>Dashboard, Company, Screen a list, How it works]
+```
 
 The app has three layers:
 
@@ -85,9 +98,19 @@ pytest
 
 ## Routes
 
-### `GET /`
+### Pages
 
-Serves the RedFlag page. The page calls `GET /api/search` when you search, and posts to `/api/predict` when you choose a company or enter a full company number.
+Flask serves the built React app for every path that is not `/api/...`, so each page loads directly and on refresh.
+
+| Page | What it's for |
+|---|---|
+| `/` Dashboard | Search a company by name or number; "Your customers" (saved in this browser, riskiest first) |
+| `/company/:number` | One company: grade, chance of failure, recommended terms (costs behind "See why"), why this score, add to my customers, export PDF, Companies House link |
+| `/screen` | Screen a list: paste numbers or load the sample list, see the totals, download CSV or PDF |
+| `/how-it-works` | Plain-English explanation of the score, the grades and the terms |
+| `/check?company=...` | Old link format; redirects to `/company/...` |
+
+"Your numbers" (monthly order, margin, walk-away) lives in a side drawer and is shared by every page.
 
 ### `GET /api/search`
 
