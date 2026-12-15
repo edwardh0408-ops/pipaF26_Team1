@@ -1,6 +1,5 @@
 import { useState } from "react";
-
-const VALID = /^[A-Z]{0,2}\d{6,8}$/;
+import { formatStatus, isCompanyNumber, normaliseNumber } from "./format";
 const MAX_COMPANIES = 50;
 const PARALLEL = 4;
 const SIXTY_DAY = "Offer 60-day terms";
@@ -16,15 +15,30 @@ function pounds(value) {
   return "£" + POUNDS.format(Math.round(value));
 }
 
+/**
+ * PRD-15: one number per line or comma. "sc 507869" counts as one number; a line that is not
+ * a number as a whole is split on spaces. Invalid text is echoed as typed, not in capitals.
+ */
 function parseList(text) {
   const seen = new Set();
   const valid = [];
   const invalid = [];
-  for (const raw of text.split(/[\s,;]+/)) {
-    const item = raw.trim().toUpperCase();
-    if (item === "" || seen.has(item)) continue;
-    seen.add(item);
-    (VALID.test(item) ? valid : invalid).push(item);
+  const tokens = [];
+  for (const piece of text.split(/[\n,;]+/)) {
+    const trimmed = piece.trim();
+    if (trimmed === "") continue;
+    if (isCompanyNumber(trimmed)) tokens.push(trimmed);
+    else tokens.push(...trimmed.split(/\s+/));
+  }
+  for (const raw of tokens) {
+    if (isCompanyNumber(raw)) {
+      const number = normaliseNumber(raw);
+      if (seen.has(number)) continue;
+      seen.add(number);
+      valid.push(number);
+    } else if (!invalid.includes(raw)) {
+      invalid.push(raw);
+    }
   }
   return { valid, invalid };
 }
@@ -126,7 +140,7 @@ export default function BulkScreen({ settings, onSelect }) {
     for (const r of rows) {
       if (r.status === "ok") {
         const d = r.data;
-        lines.push([d.company_number, d.company_name, d.band, Math.round(d.probability * 100), d.decision, d.status_today].join("\t"));
+        lines.push([d.company_number, d.company_name, d.band, Math.round(d.probability * 100), d.decision, formatStatus(d.status_today)].join("\t"));
       } else {
         lines.push([r.number, r.status === "not_found" ? "No data for this company" : "Could not check", "", "", "", ""].join("\t"));
       }
@@ -157,13 +171,15 @@ export default function BulkScreen({ settings, onSelect }) {
       <button type="button" onClick={screen} disabled={running}>
         Screen list
       </button>
-      {progress ? <p className="message">{progress}</p> : null}
-      {notices.map((notice) => (
-        <p key={notice} className="message">
-          {notice}
-        </p>
-      ))}
-      {error ? <p className="message error">{error}</p> : null}
+      <div aria-live="polite">
+        {progress ? <p className="message">{progress}</p> : null}
+        {notices.map((notice) => (
+          <p key={notice} className="message">
+            {notice}
+          </p>
+        ))}
+        {error ? <p className="message error">{error}</p> : null}
+      </div>
 
       {summary ? (
         <div className="bulk-summary">
@@ -223,7 +239,7 @@ export default function BulkScreen({ settings, onSelect }) {
                       </td>
                       <td>{Math.round(r.data.probability * 100)}%</td>
                       <td>{r.data.decision}</td>
-                      <td>{r.data.status_today}</td>
+                      <td>{formatStatus(r.data.status_today)}</td>
                     </tr>
                   ) : (
                     <tr key={r.number}>

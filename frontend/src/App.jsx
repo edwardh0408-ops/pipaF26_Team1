@@ -1,22 +1,37 @@
 import { useEffect, useRef, useState } from "react";
 import logo from "./assets/logo.svg";
 import BulkScreen from "./BulkScreen";
-
-const COMPANY_NUMBER = /^[A-Za-z]{0,2}\d{6,8}$/;
+import { formatDate, formatStatus, isCompanyNumber, normaliseNumber } from "./format";
 
 const SETTINGS_KEY = "redflag-settings";
 const DEFAULT_SETTINGS = { monthly_order_gbp: 4500, gross_margin_pct: 28, walkaway_pct: 30 };
 const SETTING_FIELDS = [
-  { key: "monthly_order_gbp", label: "Typical monthly order from this customer (£)", min: 100, max: 1000000, step: 100 },
-  { key: "gross_margin_pct", label: "Your gross margin (%)", min: 1, max: 90, step: 1 },
+  {
+    key: "monthly_order_gbp",
+    label: "Typical monthly order from this customer (£)",
+    min: 100,
+    max: 1000000,
+    step: 100,
+    error: "Enter an amount between £100 and £1,000,000.",
+  },
+  {
+    key: "gross_margin_pct",
+    label: "Your gross margin (%)",
+    min: 1,
+    max: 90,
+    step: 1,
+    error: "Enter a percentage between 1 and 90.",
+  },
   {
     key: "walkaway_pct",
     label: "Chance a good customer leaves if you ask for payment upfront (%)",
     min: 0,
     max: 100,
     step: 1,
+    error: "Enter a percentage between 0 and 100.",
   },
 ];
+const SEARCH_DELAY_MS = 300;
 const THOUSANDS = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 0 });
 
 function TrackRecord({ info }) {
@@ -85,15 +100,37 @@ function saveSettings(settings) {
   }
 }
 
+/** PRD-15: plain-English error for each invalid field, checked before calling the API. */
+function settingErrors(settings) {
+  const errors = {};
+  for (const field of SETTING_FIELDS) {
+    const value = settings[field.key];
+    const ok = typeof value === "number" && Number.isFinite(value) && value >= field.min && value <= field.max;
+    if (!ok) errors[field.key] = field.error;
+  }
+  return errors;
+}
+
 function settingsForRequest(settings) {
   const out = {};
   for (const field of SETTING_FIELDS) {
-    const value = settings[field.key];
-    if (value !== "" && value !== null && value !== undefined && Number.isFinite(Number(value))) {
-      out[field.key] = Number(value);
-    }
+    out[field.key] = Number(settings[field.key]);
   }
   return out;
+}
+
+/** Bold the part of the name that matches what was typed. */
+function Highlight({ text, query }) {
+  const q = query.trim();
+  const index = q ? text.toLowerCase().indexOf(q.toLowerCase()) : -1;
+  if (index < 0) return text;
+  return (
+    <>
+      {text.slice(0, index)}
+      <mark>{text.slice(index, index + q.length)}</mark>
+      {text.slice(index + q.length)}
+    </>
+  );
 }
 
 const BANDS = {
@@ -113,8 +150,12 @@ function RiskCard({ data }) {
       <h3>{data.company_name}</h3>
       <p className="muted">
         {data.company_number} · Companies House status today:{" "}
-        {active ? data.status_today : <strong className="status-warning">{data.status_today}</strong>} ·
-        incorporated {data.incorporated}
+        {active ? (
+          formatStatus(data.status_today)
+        ) : (
+          <strong className="status-warning">{formatStatus(data.status_today)}</strong>
+        )}{" "}
+        · incorporated {formatDate(data.incorporated)}
         {active ? null : " This company is no longer trading normally."}
       </p>
       <div className="score-row">
@@ -135,7 +176,7 @@ function RiskCard({ data }) {
         <h4>Why this score</h4>
         <p className="muted small">
           Points show how far each sign moved this company&apos;s chance away from the average company (
-          {Math.round(data.average_probability * 100)}%). Signs as of {data.as_of_date}.
+          {Math.round(data.average_probability * 100)}%). Signs as of {formatDate(data.as_of_date)}.
         </p>
         {data.reasons.raising.length === 0 && data.reasons.lowering.length === 0 ? (
           <p>No single sign moved this score much. It is close to the average company.</p>
@@ -207,7 +248,7 @@ function RiskCard({ data }) {
         </p>
       </section>
       <p className="muted card-footer">
-        Based on Companies House records up to {data.as_of_date}. Percentages come from a sample where about a
+        Based on Companies House records up to {formatDate(data.as_of_date)}. Percentages come from a sample where about a
         third of companies failed, so compare companies by band rather than reading the % as exact.
       </p>
     </article>
@@ -217,18 +258,25 @@ function RiskCard({ data }) {
 export default function App() {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState([]);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const [listOpen, setListOpen] = useState(false);
   const [searchMessage, setSearchMessage] = useState("");
   const [searchIsError, setSearchIsError] = useState(false);
   const [checkMessage, setCheckMessage] = useState("");
   const [checkIsError, setCheckIsError] = useState(false);
   const [card, setCard] = useState(null);
   const [settings, setSettings] = useState(loadSettings);
+  // PRD-15: the last settings that passed validation. Only these are sent to the API.
+  const [goodSettings, setGoodSettings] = useState(() =>
+    Object.keys(settingErrors(settings)).length === 0 ? settings : { ...DEFAULT_SETTINGS },
+  );
   const firstSettingsRender = useRef(true);
   const shownCompany = useRef(null);
   const resultRef = useRef(null);
   const searchRequest = useRef(0);
   const predictRequest = useRef(0);
   const [modelInfo, setModelInfo] = useState(null);
+  const errors = settingErrors(settings);
 
   useEffect(() => {
     fetch("/api/model")
@@ -241,11 +289,12 @@ export default function App() {
       });
   }, []);
 
+  const cardNumber = card ? card.company_number : null;
   useEffect(() => {
-    if (card) {
+    if (cardNumber) {
       resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     }
-  }, [card]);
+  }, [cardNumber]);
 
   useEffect(() => {
     saveSettings(settings);
@@ -253,21 +302,48 @@ export default function App() {
       firstSettingsRender.current = false;
       return undefined;
     }
-    const companyNumber = shownCompany.current;
-    if (!companyNumber) {
+    // Invalid numbers: show the inline error and keep the last good card on screen.
+    if (Object.keys(settingErrors(settings)).length > 0) {
       return undefined;
     }
-    const timer = setTimeout(() => runModel(companyNumber), 400);
+    const timer = setTimeout(() => {
+      setGoodSettings(settings);
+      const companyNumber = shownCompany.current;
+      if (companyNumber) runModel(companyNumber, settings, { keepCard: true });
+    }, 400);
     return () => clearTimeout(timer);
   }, [settings]);
+
+  // PRD-15: search as you type (debounced). Company numbers wait for Enter / Search.
+  useEffect(() => {
+    const q = query.trim();
+    if (q.length < 2 || isCompanyNumber(q)) {
+      return undefined;
+    }
+    const timer = setTimeout(() => runSearch(q, { live: true }), SEARCH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  function onQueryChange(value) {
+    setQuery(value);
+    setSearchIsError(false);
+    const q = value.trim();
+    if (q.length < 2 || isCompanyNumber(q)) {
+      // Too short, or a company number (checked on Enter): no live list.
+      searchRequest.current += 1;
+      setResults([]);
+      setListOpen(false);
+      setSearchMessage("");
+    }
+  }
 
   function updateSetting(key, value) {
     setSettings((current) => ({ ...current, [key]: value === "" ? "" : Number(value) }));
   }
 
-  function runModel(number) {
-    const trimmed = String(number ?? "").trim();
-    if (trimmed === "") {
+  function runModel(number, useSettings = goodSettings, { keepCard = false } = {}) {
+    const companyNumber = normaliseNumber(number);
+    if (companyNumber === "") {
       setCard(null);
       setCheckIsError(true);
       setCheckMessage("Enter a company number.");
@@ -275,19 +351,19 @@ export default function App() {
     }
 
     const requestId = ++predictRequest.current;
-    if (trimmed.toUpperCase() !== shownCompany.current) {
+    if (companyNumber !== shownCompany.current) {
       shownCompany.current = null;
     }
-    setCard(null);
+    if (!keepCard) setCard(null);
     setCheckIsError(false);
-    setCheckMessage("Running model…");
+    setCheckMessage(keepCard ? "Updating with your new numbers…" : "Running model…");
 
     fetch("/api/predict", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ company_number: trimmed, settings: settingsForRequest(settings) }),
+      body: JSON.stringify({ company_number: companyNumber, settings: settingsForRequest(useSettings) }),
     })
-      .then((response) => response.json().then((data) => ({ ok: response.ok, data })))
+      .then((response) => response.json().then((data) => ({ ok: response.ok, status: response.status, data })))
       .then((result) => {
         if (requestId !== predictRequest.current) {
           return;
@@ -295,7 +371,9 @@ export default function App() {
         if (!result.ok) {
           setCheckIsError(true);
           setCheckMessage(
-            result.data && result.data.error ? result.data.error : "Request failed",
+            result.status === 404
+              ? `We have no data for company ${companyNumber}.`
+              : "Something went wrong checking this company. Please try again.",
           );
           return;
         }
@@ -313,22 +391,12 @@ export default function App() {
       });
   }
 
-  function onSearch(event) {
-    event.preventDefault();
-    const q = query.trim();
+  function runSearch(q, { live = false } = {}) {
     const requestId = ++searchRequest.current;
-
-    if (COMPANY_NUMBER.test(q)) {
-      setResults([]);
-      setSearchMessage("");
+    if (!live) {
       setSearchIsError(false);
-      runModel(q);
-      return;
+      setSearchMessage("Searching…");
     }
-
-    setSearchIsError(false);
-    setSearchMessage("Searching…");
-    setResults([]);
 
     fetch(`/api/search?q=${encodeURIComponent(q)}`)
       .then((response) =>
@@ -338,29 +406,32 @@ export default function App() {
         if (requestId !== searchRequest.current) {
           return;
         }
+        setActiveIndex(-1);
         if (result.status === 400) {
           setSearchIsError(true);
-          setSearchMessage(
-            result.data && result.data.error ? result.data.error : "Type at least 2 characters",
-          );
+          setSearchMessage("Type at least 2 characters.");
           setResults([]);
+          setListOpen(false);
           return;
         }
         if (!result.ok || !Array.isArray(result.data)) {
           setSearchIsError(true);
           setSearchMessage("Search failed. Please try again.");
           setResults([]);
+          setListOpen(false);
           return;
         }
         if (result.data.length === 0) {
           setSearchIsError(false);
           setSearchMessage("No companies found. Try part of the name, or the company number.");
           setResults([]);
+          setListOpen(false);
           return;
         }
         setSearchIsError(false);
         setSearchMessage("");
         setResults(result.data);
+        setListOpen(true);
       })
       .catch(() => {
         if (requestId !== searchRequest.current) {
@@ -369,15 +440,69 @@ export default function App() {
         setSearchIsError(true);
         setSearchMessage("Search failed. Please try again.");
         setResults([]);
+        setListOpen(false);
       });
   }
 
+  function onSearch(event) {
+    event.preventDefault();
+    const q = query.trim();
+    // PRD-15: a new search clears the old card so it never sits under "No companies found".
+    predictRequest.current += 1;
+    shownCompany.current = null;
+    setCard(null);
+    setCheckMessage("");
+    setCheckIsError(false);
+
+    if (isCompanyNumber(q)) {
+      searchRequest.current += 1;
+      setResults([]);
+      setListOpen(false);
+      setSearchMessage("");
+      setSearchIsError(false);
+      runModel(q);
+      return;
+    }
+    if (q.length < 2) {
+      searchRequest.current += 1;
+      setResults([]);
+      setListOpen(false);
+      setSearchIsError(true);
+      setSearchMessage("Type at least 2 characters.");
+      return;
+    }
+    runSearch(q);
+  }
+
   function chooseCompany(companyNumber) {
+    searchRequest.current += 1;
     setResults([]);
+    setListOpen(false);
+    setActiveIndex(-1);
     setSearchMessage("");
     setSearchIsError(false);
     runModel(companyNumber);
   }
+
+  function onSearchKeyDown(event) {
+    if (!listOpen || results.length === 0) return;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setActiveIndex((i) => (i + 1) % results.length);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setActiveIndex((i) => (i <= 0 ? results.length - 1 : i - 1));
+    } else if (event.key === "Enter" && activeIndex >= 0) {
+      event.preventDefault();
+      chooseCompany(results[activeIndex].company_number);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      setListOpen(false);
+      setActiveIndex(-1);
+    }
+  }
+
+  const showList = listOpen && results.length > 0;
 
   return (
     <>
@@ -390,20 +515,32 @@ export default function App() {
       <details className="settings">
         <summary>Your numbers (used for the recommended terms)</summary>
         {SETTING_FIELDS.map((field) => (
-          <label key={field.key} htmlFor={"setting-" + field.key}>
-            {field.label}
-            <input
-              id={"setting-" + field.key}
-              type="number"
-              inputMode="decimal"
-              min={field.min}
-              max={field.max}
-              step={field.step}
-              value={settings[field.key]}
-              onChange={(event) => updateSetting(field.key, event.target.value)}
-            />
-          </label>
+          <div key={field.key} className="setting-field">
+            <label htmlFor={"setting-" + field.key}>
+              {field.label}
+              <input
+                id={"setting-" + field.key}
+                type="number"
+                inputMode="decimal"
+                min={field.min}
+                max={field.max}
+                step={field.step}
+                value={settings[field.key]}
+                aria-invalid={errors[field.key] ? "true" : "false"}
+                aria-describedby={errors[field.key] ? "setting-error-" + field.key : undefined}
+                onChange={(event) => updateSetting(field.key, event.target.value)}
+              />
+            </label>
+            {errors[field.key] ? (
+              <p id={"setting-error-" + field.key} className="field-error" role="alert">
+                {errors[field.key]}
+              </p>
+            ) : null}
+          </div>
         ))}
+        {Object.keys(errors).length > 0 ? (
+          <p className="muted small">Until this is fixed, results use your last valid numbers.</p>
+        ) : null}
         <p className="muted small">
           RedFlag weighs the chance of an unpaid bill against the profit you&apos;d lose if a good customer walks
           away, and picks the cheapest option.
@@ -412,40 +549,71 @@ export default function App() {
           Reset to defaults
         </button>
       </details>
-      <form className="search-form" onSubmit={onSearch}>
+      <form className="search-form" onSubmit={onSearch} role="search">
         <label htmlFor="company-search">Company name or number</label>
-        <input
-          id="company-search"
-          type="search"
-          placeholder="e.g. pizza, or 10195922"
-          autoComplete="off"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-        <button type="submit">Search</button>
+        <div className="search-row">
+          <input
+            id="company-search"
+            type="search"
+            placeholder="e.g. pizza, or 10195922"
+            autoComplete="off"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={showList ? "true" : "false"}
+            aria-controls="search-results"
+            aria-activedescendant={showList && activeIndex >= 0 ? "search-option-" + activeIndex : undefined}
+            value={query}
+            onChange={(event) => onQueryChange(event.target.value)}
+            onKeyDown={onSearchKeyDown}
+            onFocus={() => results.length > 0 && setListOpen(true)}
+            onBlur={() => setListOpen(false)}
+          />
+          <button type="submit">Search</button>
+        </div>
       </form>
-      {searchMessage ? (
-        <p className={searchIsError ? "message error" : "message"}>{searchMessage}</p>
-      ) : null}
-      <ul className="search-results">
-        {results.map((item) => (
-          <li key={item.company_number}>
-            <button type="button" className="result-button" onClick={() => chooseCompany(item.company_number)}>
-              <strong>{item.company_name}</strong>
-              <span className="result-meta">
-                {item.company_number} · {item.status_today} · incorporated {item.incorporated}
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
-      <div className="result-area" ref={resultRef}>
-        {checkMessage ? (
-          <p className={checkIsError ? "check-result error" : "check-result"}>{checkMessage}</p>
+      <div aria-live="polite">
+        {searchMessage ? (
+          <p className={searchIsError ? "message error" : "message"}>{searchMessage}</p>
         ) : null}
+      </div>
+      {showList ? (
+        <ul className="search-results" id="search-results" role="listbox" aria-label="Matching companies">
+          {results.map((item, index) => (
+            <li
+              key={item.company_number}
+              id={"search-option-" + index}
+              role="option"
+              aria-selected={index === activeIndex}
+            >
+              <button
+                type="button"
+                tabIndex={-1}
+                className={index === activeIndex ? "result-button active" : "result-button"}
+                onMouseDown={(event) => event.preventDefault()}
+                onMouseEnter={() => setActiveIndex(index)}
+                onClick={() => chooseCompany(item.company_number)}
+              >
+                <strong>
+                  <Highlight text={item.company_name} query={query} />
+                </strong>
+                <span className="result-meta">
+                  {item.company_number} · {formatStatus(item.status_today)} · incorporated{" "}
+                  {formatDate(item.incorporated)}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <div className="result-area" ref={resultRef}>
+        <div aria-live="polite">
+          {checkMessage ? (
+            <p className={checkIsError ? "check-result error" : "check-result"}>{checkMessage}</p>
+          ) : null}
+        </div>
         {card ? <RiskCard data={card} /> : null}
       </div>
-      <BulkScreen settings={settingsForRequest(settings)} onSelect={chooseCompany} />
+      <BulkScreen settings={settingsForRequest(goodSettings)} onSelect={chooseCompany} />
       {modelInfo ? <TrackRecord info={modelInfo} /> : null}
     </>
   );
