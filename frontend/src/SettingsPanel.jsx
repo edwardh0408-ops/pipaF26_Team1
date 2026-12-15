@@ -1,16 +1,14 @@
-// PRD-11: settings provider, the "Using: …" strip and the editable panel.
+// "Your numbers": slide-out panel opened from the sidebar. Validated before use (PRD-15).
+import { X } from "lucide-react";
 import { useEffect, useState } from "react";
-import {
-  DEFAULT_SETTINGS,
-  SETTING_FIELDS,
-  SettingsContext,
-  loadSettings,
-  saveSettings,
-  settingErrors,
-  useSettings,
-} from "./settings";
+import { DEFAULT_SETTINGS, SETTING_FIELDS, SettingsContext, loadSettings, saveSettings, settingErrors, useSettings } from "./settings";
 
-const POUNDS = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 0 });
+const HELP = {
+  monthly_order_gbp: "How much this kind of customer usually orders from you each month.",
+  gross_margin_pct: "The profit you keep on each order. Used to work out what losing a customer costs you (over 12 months).",
+  walkaway_pct:
+    "If you ask a good customer to pay upfront, how likely are they to go elsewhere? We assume a third as many leave over 30-day terms, and two thirds as many over a 50% deposit.",
+};
 
 export function SettingsProvider({ children }) {
   const [settings, setSettings] = useState(loadSettings);
@@ -22,7 +20,7 @@ export function SettingsProvider({ children }) {
   useEffect(() => {
     saveSettings(settings);
     if (Object.keys(settingErrors(settings)).length > 0) return undefined;
-    const timer = setTimeout(() => setGoodSettings(settings), 400);
+    const timer = setTimeout(() => setGoodSettings(settings), 500);
     return () => clearTimeout(timer);
   }, [settings]);
 
@@ -33,19 +31,44 @@ export function SettingsProvider({ children }) {
   );
 }
 
-function SettingsPanel() {
+export function SettingsDrawer({ open, onClose }) {
   const { settings, setSettings, errors } = useSettings();
 
-  function updateSetting(key, value) {
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (event) => event.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  function update(key, value) {
     setSettings((current) => ({ ...current, [key]: value === "" ? "" : Number(value) }));
   }
 
   return (
-    <div className="settings" id="settings-panel">
-      {SETTING_FIELDS.map((field) => (
-        <div key={field.key} className="setting-field">
-          <label htmlFor={"setting-" + field.key}>
-            {field.label}
+    <div className="drawer-backdrop" onClick={onClose}>
+      <aside
+        className="drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="drawer-title"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="drawer-head">
+          <h2 id="drawer-title">Your numbers</h2>
+          <button type="button" className="icon-button" aria-label="Close" onClick={onClose}>
+            <X size={20} aria-hidden="true" />
+          </button>
+        </div>
+        <p className="muted small">
+          RedFlag uses these to pick the payment terms that cost you least. Changes apply straight away.
+        </p>
+        {SETTING_FIELDS.map((field) => (
+          <div key={field.key} className="setting-field">
+            <label htmlFor={"setting-" + field.key}>{field.label}</label>
+            <span className="muted small block">{HELP[field.key]}</span>
             <input
               id={"setting-" + field.key}
               type="number"
@@ -56,50 +79,28 @@ function SettingsPanel() {
               value={settings[field.key]}
               aria-invalid={errors[field.key] ? "true" : "false"}
               aria-describedby={errors[field.key] ? "setting-error-" + field.key : undefined}
-              onChange={(event) => updateSetting(field.key, event.target.value)}
+              onChange={(event) => update(field.key, event.target.value)}
+              autoFocus={field.key === "monthly_order_gbp"}
             />
-          </label>
-          {errors[field.key] ? (
-            <p id={"setting-error-" + field.key} className="field-error" role="alert">
-              {errors[field.key]}
-            </p>
-          ) : null}
+            {errors[field.key] ? (
+              <p id={"setting-error-" + field.key} className="field-error" role="alert">
+                {errors[field.key]}
+              </p>
+            ) : null}
+          </div>
+        ))}
+        {Object.keys(errors).length > 0 ? (
+          <p className="muted small">Until this is fixed, RedFlag keeps using your last valid numbers.</p>
+        ) : null}
+        <div className="button-row">
+          <button type="button" className="button button-primary" onClick={onClose}>
+            Done
+          </button>
+          <button type="button" className="button" onClick={() => setSettings({ ...DEFAULT_SETTINGS })}>
+            Reset to defaults
+          </button>
         </div>
-      ))}
-      {Object.keys(errors).length > 0 ? (
-        <p className="muted small">Until this is fixed, results use your last valid numbers.</p>
-      ) : null}
-      <p className="muted small">
-        RedFlag weighs the chance of an unpaid bill against the profit you&apos;d lose if a good customer walks away,
-        and picks the cheapest option.
-      </p>
-      <button type="button" onClick={() => setSettings({ ...DEFAULT_SETTINGS })}>
-        Reset to defaults
-      </button>
-    </div>
-  );
-}
-
-/** "Using: £4,500/month · 28% margin · 30% walk-away — Edit", opens the panel below it. */
-export function SettingsStrip() {
-  const { goodSettings } = useSettings();
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="settings-strip-wrap">
-      <p className="settings-strip">
-        <span className="muted">Using:</span> £{POUNDS.format(goodSettings.monthly_order_gbp)}/month ·{" "}
-        {goodSettings.gross_margin_pct}% margin · {goodSettings.walkaway_pct}% walk-away{" "}
-        <button
-          type="button"
-          className="link-button"
-          aria-expanded={open ? "true" : "false"}
-          aria-controls="settings-panel"
-          onClick={() => setOpen((o) => !o)}
-        >
-          {open ? "Done" : "Edit"}
-        </button>
-      </p>
-      {open ? <SettingsPanel /> : null}
+      </aside>
     </div>
   );
 }

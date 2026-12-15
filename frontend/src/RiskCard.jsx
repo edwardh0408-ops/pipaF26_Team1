@@ -1,3 +1,6 @@
+// PRD-12: redesigned risk card. Alerts on top, grade + A–E scale, recommendation callout,
+// "Why this score" as a diverging bar chart that adds up (PRD-14). Guardrails from PRD-13.
+import { AlertTriangle, CheckCircle2, Info, OctagonX } from "lucide-react";
 import { formatDate, formatStatus } from "./format";
 
 const GBP = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP", maximumFractionDigits: 0 });
@@ -9,6 +12,7 @@ const BANDS = {
   D: { label: "High risk", meaning: "Riskier than 60% of the companies RedFlag has studied." },
   E: { label: "Very high risk", meaning: "Riskier than 80% of the companies RedFlag has studied." },
 };
+const LETTERS = ["A", "B", "C", "D", "E"];
 
 function GuardrailBanner({ data }) {
   // PRD-13: business rules shown at the top of the card. They never change the model's score.
@@ -16,197 +20,174 @@ function GuardrailBanner({ data }) {
   if (data.override === "not_trading") {
     return (
       <div className="alert alert-red" role="alert">
-        <strong>Do not trade.</strong> Companies House lists this company as{" "}
-        {formatStatus(data.status_today).toLowerCase()}. The failure has already happened, so there is nothing
-        left to predict.
+        <OctagonX size={20} aria-hidden="true" />
+        <div>
+          <strong>Do not trade.</strong> Companies House lists this company as{" "}
+          {formatStatus(data.status_today).toLowerCase()}. The failure has already happened, so there is nothing
+          left to predict.
+        </div>
       </div>
     );
   }
   if (data.override === "never_filed") {
     return (
       <div className="alert alert-red" role="alert">
-        <strong>Overdue: never filed accounts.</strong> This company was incorporated on{" "}
-        {formatDate(data.incorporated)} and has never filed accounts, which are legally due within 21 months. We
-        can&apos;t grade it, and we recommend a deposit or payment upfront at most.
+        <AlertTriangle size={20} aria-hidden="true" />
+        <div>
+          <strong>Overdue: never filed accounts.</strong> Incorporated on {formatDate(data.incorporated)} and never
+          filed accounts, which are legally due within 21 months. We can&apos;t grade it, and recommend a deposit or
+          payment upfront at most.
+        </div>
       </div>
     );
   }
   if (confidence && confidence.level === "low") {
     return (
       <div className="alert alert-yellow" role="status">
-        <strong>Limited data:</strong> this score is based on very little information (
-        {confidence.reasons.join("; ").toLowerCase()}). We don&apos;t show a grade and won&apos;t recommend 60-day
-        terms. Ask for more information before offering credit.
+        <AlertTriangle size={20} aria-hidden="true" />
+        <div>
+          <strong>Limited data:</strong> this score rests on very little information (
+          {confidence.reasons.join("; ").toLowerCase()}). We don&apos;t show a grade and won&apos;t recommend 60-day
+          terms. Ask for more information before offering credit.
+        </div>
       </div>
     );
   }
   return null;
 }
 
-export default function RiskCard({ data }) {
-  const shownBand = data.display_band === undefined ? data.band : data.display_band;
-  const band = BANDS[shownBand] || { label: "", meaning: "" };
-  const active = data.status_today === "active";
-  const notTrading = data.override === "not_trading";
-  const surprising = data.reasons.surprising || [];
+/** A–E scale with this company's grade marked. Letters are always printed, never colour alone. */
+function BandScale({ band }) {
   return (
-    <article className="risk-card">
-      <p className="freshness">
-        Data as of {formatDate(data.as_of_date)} · refresh on our roadmap
-      </p>
-      <GuardrailBanner data={data} />
-      <h3>{data.company_name}</h3>
-      <p className="muted">
-        {data.company_number} · Companies House status today:{" "}
-        {active ? (
-          formatStatus(data.status_today)
-        ) : (
-          <strong className="status-warning">{formatStatus(data.status_today)}</strong>
-        )}{" "}
-        · incorporated {formatDate(data.incorporated)}
-        {active ? null : " This company is no longer trading normally."}
-      </p>
-      {notTrading ? (
-        <>
-          <p className="recommendation recommendation-stop">{data.decision}</p>
-          <p className="muted small">
-            For reference only: the model&apos;s score from the last records was{" "}
-            {Math.round(data.probability * 100)}%.
-          </p>
-        </>
-      ) : (
-        <div className="score-row">
-          {shownBand ? (
-            <>
-              <div className={"band band-" + shownBand}>{shownBand}</div>
-              <div>
-                <div className="band-label">{band.label}</div>
-                <div>
-                  {Math.round(data.probability * 100)}% chance this company ends in insolvency or is struck off.
-                </div>
-                <div className="muted band-meaning">{band.meaning}</div>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="band band-none">—</div>
-              <div>
-                <div className="band-label">
-                  {data.override === "never_filed" ? "Insufficient data" : "Limited data"}
-                </div>
-                <div className="muted band-meaning">
-                  The model&apos;s raw score is {Math.round(data.probability * 100)}%, but there is too little on
-                  record to trust a grade.
-                </div>
-              </div>
-            </>
-          )}
+    <div className="band-scale" aria-label={`Grade ${band} on a scale from A (safest) to E (riskiest)`}>
+      {LETTERS.map((letter) => (
+        <div key={letter} className={"band-step band-step-" + letter + (letter === band ? " current" : "")}>
+          <span className="band-step-bar" />
+          <span className="band-step-letter">{letter}</span>
+          {letter === band ? <span className="band-step-marker">This company</span> : null}
         </div>
-      )}
-      {notTrading ? null : (
-      <section className="reasons">
-        <h4>Why this score</h4>
-        <p className="muted small">
-          Points show how far each sign moved this company&apos;s chance away from the average company (
-          {Math.round(data.average_probability * 100)}%). Signs as of {formatDate(data.as_of_date)}.
-        </p>
-        <p className="waterfall-line">
-          <span className="chip chip-neutral">{Math.round(data.average_probability * 100)}%</span> Average company
-        </p>
-        {data.reasons.raising.length === 0 && data.reasons.lowering.length === 0 ? (
-          <p>No single sign moved this score much.</p>
-        ) : (
-          <>
-            {data.reasons.raising.length > 0 ? (
-              <>
-                <h5>Raising the risk</h5>
-                <ul>
-                  {data.reasons.raising.map((sign) => (
-                    <li key={sign.key}>
-                      <span className="chip chip-up">+{sign.effect_points} pts</span> {sign.text}
-                    </li>
-                  ))}
-                </ul>
-              </>
-            ) : null}
-            {data.reasons.lowering.length > 0 ? (
-              <>
-                <h5>Lowering the risk</h5>
-                <ul>
-                  {data.reasons.lowering.map((sign) => (
-                    <li key={sign.key}>
-                      <span className="chip chip-down">{sign.effect_points} pts</span> {sign.text}
-                    </li>
-                  ))}
-                </ul>
-              </>
-            ) : null}
-          </>
-        )}
-        {typeof data.reasons.other_points === "number" ? (
-          <>
-            <p className="waterfall-line">
-              <span className={data.reasons.other_points > 0 ? "chip chip-up" : "chip chip-down"}>
-                {data.reasons.other_points > 0 ? "+" : ""}
-                {data.reasons.other_points} pts
-              </span>{" "}
-              Other factors (smaller signs{surprising.length > 0 ? ", the surprising patterns below" : ""} and
-              rounding)
-            </p>
-            <p className="waterfall-line waterfall-total">
-              <span className="chip chip-neutral">= {Math.round(data.probability * 100)}%</span> This company
-            </p>
-          </>
-        ) : null}
-        {surprising.length > 0 ? (
-          <details className="surprising">
-            <summary>Other model patterns (may look surprising)</summary>
-            <ul>
-              {surprising.map((sign) => (
-                <li key={sign.key}>
-                  <span className={sign.effect_points > 0 ? "chip chip-up" : "chip chip-down"}>
-                    {sign.effect_points > 0 ? "+" : ""}
-                    {sign.effect_points} pts
-                  </span>{" "}
-                  {sign.text}
-                </li>
-              ))}
-            </ul>
-            <p className="muted small">
-              These signs work differently from what you might expect. In our data, companies that got a
-              strike-off warning and then caught up on filings usually kept trading, while the companies that
-              went insolvent were often older, on-time filers. If a reason looks wrong to you, tell us.
-            </p>
-          </details>
-        ) : null}
-        <p>
-          <a href={data.companies_house_url} target="_blank" rel="noopener noreferrer">
-            Check the official record on Companies House ↗
-          </a>
-        </p>
-      </section>
-      )}
-      {notTrading ? (
-        <p>
-          <a href={data.companies_house_url} target="_blank" rel="noopener noreferrer">
-            Check the official record on Companies House ↗
-          </a>
-        </p>
+      ))}
+      <div className="band-scale-ends muted small">
+        <span>Safest fifth</span>
+        <span>Riskiest fifth</span>
+      </div>
+    </div>
+  );
+}
+
+/** One row of the diverging chart: label | bar from the centre line | signed points. */
+function ReasonBar({ label, points, max }) {
+  const width = max > 0 ? Math.min(50, (Math.abs(points) / max) * 50) : 0;
+  const up = points > 0;
+  const sign = up ? "+" : "";
+  return (
+    <li className="reason-row" title={`${label}: ${sign}${points} points`}>
+      <span className="reason-label">{label}</span>
+      <span className="reason-track" aria-hidden="true">
+        <span className="reason-axis" />
+        <span
+          className={up ? "reason-bar reason-bar-up" : "reason-bar reason-bar-down"}
+          style={up ? { left: "50%", width: `${width}%` } : { right: "50%", width: `${width}%` }}
+        />
+      </span>
+      <span className={up ? "reason-value up" : "reason-value down"}>
+        {sign}
+        {points} pts
+      </span>
+    </li>
+  );
+}
+
+function Reasons({ data }) {
+  const r = data.reasons;
+  const surprising = r.surprising || [];
+  const rows = [...r.raising, ...r.lowering];
+  const hasOther = typeof r.other_points === "number";
+  const all = hasOther ? [...rows.map((s) => s.effect_points), r.other_points] : rows.map((s) => s.effect_points);
+  const max = Math.max(1, ...all.map((p) => Math.abs(p)));
+  const average = Math.round(data.average_probability * 100);
+
+  return (
+    <section className="card-section">
+      <h4>Why this score</h4>
+      <p className="muted small">
+        What pushed this company&apos;s chance up or down compared with the average company.{" "}
+        <span className="legend-up">Red</span> raises the risk, <span className="legend-down">blue</span> lowers it.
+        Signs as of {formatDate(data.as_of_date)}.
+      </p>
+      <div className="waterfall-end">
+        <span>Average company</span>
+        <strong>{average}%</strong>
+      </div>
+      {rows.length === 0 ? (
+        <p className="muted">No single sign moved this score much.</p>
       ) : (
-      <section className="terms">
-        <h4>Recommended terms</h4>
-        <p className="recommendation">{data.decision}</p>
-        {data.override ? (
+        <ul className="reason-chart">
+          {rows.map((sign) => (
+            <ReasonBar key={sign.key} label={sign.text} points={sign.effect_points} max={max} />
+          ))}
+          {hasOther ? (
+            <ReasonBar
+              label={`Other factors (smaller signs${surprising.length ? ", surprising patterns below" : ""}, rounding)`}
+              points={r.other_points}
+              max={max}
+            />
+          ) : null}
+        </ul>
+      )}
+      <div className="waterfall-end waterfall-total">
+        <span>This company</span>
+        <strong>{Math.round(data.probability * 100)}%</strong>
+      </div>
+      {surprising.length > 0 ? (
+        <details className="surprising">
+          <summary>Other model patterns (may look surprising)</summary>
+          <ul className="plain-list">
+            {surprising.map((sign) => (
+              <li key={sign.key}>
+                <span className={sign.effect_points > 0 ? "chip chip-up" : "chip chip-down"}>
+                  {sign.effect_points > 0 ? "+" : ""}
+                  {sign.effect_points} pts
+                </span>{" "}
+                {sign.text}
+              </li>
+            ))}
+          </ul>
           <p className="muted small">
-            Because there is so little on record, RedFlag won&apos;t recommend more lenient terms than this, even
-            where the table shows a lower expected cost.
+            These signs work differently from what you might expect. In our data, companies that got a strike-off
+            warning and then caught up on filings usually kept trading, while the companies that went insolvent were
+            often older, on-time filers. If a reason looks wrong to you, tell us.
           </p>
-        ) : null}
+        </details>
+      ) : null}
+    </section>
+  );
+}
+
+function Terms({ data }) {
+  return (
+    <section className="card-section">
+      <div className="callout">
+        <CheckCircle2 size={22} aria-hidden="true" />
+        <div>
+          <span className="callout-kicker">Recommended</span>
+          <p className="callout-title">{data.decision}</p>
+        </div>
+      </div>
+      {data.override ? (
+        <p className="muted small">
+          Because there is so little on record, RedFlag won&apos;t recommend more lenient terms than this, even where
+          the table shows a lower expected cost.
+        </p>
+      ) : null}
+      <details className="see-why">
+        <summary>See why: expected cost of each option</summary>
+      <div className="table-scroll">
         <table className="options">
           <thead>
             <tr>
               <th>Option</th>
-              <th>Expected cost to you</th>
+              <th className="num">Expected cost to you</th>
             </tr>
           </thead>
           <tbody>
@@ -216,22 +197,116 @@ export default function RiskCard({ data }) {
                   {option.option === data.decision ? "✓ " : ""}
                   {option.option}
                 </td>
-                <td>{GBP.format(option.expected_cost_gbp)}</td>
+                <td className="num">{GBP.format(option.expected_cost_gbp)}</td>
               </tr>
             ))}
           </tbody>
         </table>
-        <p className="muted small">
-          Expected cost = chance of failure × money owed if they fail + chance they&apos;re fine × profit lost if
-          stricter terms drive them away. Uses your numbers (Edit at the top of the page).
-        </p>
-      </section>
+      </div>
+      <p className="muted small">
+        Expected cost = chance they fail × money they&apos;d owe you + chance they&apos;re fine × profit you&apos;d
+        lose if stricter terms drive them away. Based on your numbers (change them under ⚙ Your numbers).
+      </p>
+      </details>
+    </section>
+  );
+}
+
+export default function RiskCard({ data }) {
+  const shownBand = data.display_band === undefined ? data.band : data.display_band;
+  const band = BANDS[shownBand] || { label: "", meaning: "" };
+  const active = data.status_today === "active";
+  const notTrading = data.override === "not_trading";
+
+  return (
+    <article className="risk-card card">
+      <GuardrailBanner data={data} />
+      <header className="card-head">
+        <div>
+          <h3>{data.company_name}</h3>
+          <p className="muted small">
+            {data.company_number} · incorporated {formatDate(data.incorporated)}
+          </p>
+        </div>
+        <span className={active ? "pill pill-good" : "pill pill-bad"}>{formatStatus(data.status_today)}</span>
+      </header>
+
+      {notTrading ? (
+        <section className="card-section">
+          <div className="callout callout-stop">
+            <OctagonX size={22} aria-hidden="true" />
+            <div>
+              <span className="callout-kicker">Recommendation</span>
+              <p className="callout-title">{data.decision}</p>
+            </div>
+          </div>
+          <p className="muted small">
+            For reference only: the model&apos;s score from the last records was {Math.round(data.probability * 100)}%.
+          </p>
+        </section>
+      ) : (
+        <>
+          <section className="grade-row">
+            {shownBand ? (
+              <>
+                <div className={"band band-" + shownBand} aria-hidden="true">
+                  {shownBand}
+                </div>
+                <div className="grade-text">
+                  <div className="band-label">
+                    Grade {shownBand} · {band.label}
+                  </div>
+                  <div className="grade-pct">
+                    <strong>{Math.round(data.probability * 100)}%</strong> chance of insolvency or strike-off
+                  </div>
+                  <div className="muted small">{band.meaning}</div>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="band band-none" aria-hidden="true">
+                  —
+                </div>
+                <div className="grade-text">
+                  <div className="band-label">
+                    {data.override === "never_filed" ? "Insufficient data" : "Limited data"}
+                  </div>
+                  <div className="muted small">
+                    The model&apos;s raw score is {Math.round(data.probability * 100)}%, but there is too little on
+                    record to trust a grade.
+                  </div>
+                </div>
+              </>
+            )}
+          </section>
+          {shownBand ? <BandScale band={shownBand} /> : null}
+          <Terms data={data} />
+          <Reasons data={data} />
+        </>
       )}
+
       <p className="muted card-footer">
-        Based on Companies House records up to {formatDate(data.as_of_date)}. Percentages come from a sample where about a
-        third of companies failed, so compare companies by band rather than reading the % as exact.
+        <Info size={13} aria-hidden="true" /> Based on Companies House records up to {formatDate(data.as_of_date)}.
+        Compare companies by grade; the % is a guide, not an exact figure. Decision support, not financial advice.
       </p>
     </article>
   );
 }
 
+/** Placeholder shown while the model runs (PRD-12: skeleton instead of "Running model…"). */
+export function RiskCardSkeleton() {
+  return (
+    <div className="card skeleton-card" aria-hidden="true">
+      <div className="skeleton skeleton-title" />
+      <div className="skeleton skeleton-line" />
+      <div className="skeleton-row">
+        <div className="skeleton skeleton-badge" />
+        <div className="skeleton-col">
+          <div className="skeleton skeleton-line" />
+          <div className="skeleton skeleton-line short" />
+        </div>
+      </div>
+      <div className="skeleton skeleton-block" />
+    </div>
+  );
+}
