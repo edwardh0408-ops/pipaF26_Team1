@@ -90,22 +90,24 @@ Accepts JSON with a company number, for example `{"company_number": "11837902"}`
 | Typical monthly order from this customer (£) | `monthly_order_gbp` | 4500 | 100 – 1,000,000 |
 | Your gross margin (%) | `gross_margin_pct` | 28 | 1 – 90 |
 | Chance a good customer leaves if you ask for payment upfront (%) | `walkaway_pct` | 30 | 0 – 100 |
+| Of those, the share who'd also leave over 30-day terms (%) | `walkaway_30day_share_pct` | 33.3 (1/3) | 0 – 100 |
+| Of those, the share who'd also leave over a 50% deposit (%) | `walkaway_deposit_share_pct` | 66.7 (2/3) | 0 – 100 |
 
 Each setting is optional; a missing one uses its default. A value that is not a number (strings and booleans included) or is out of range → HTTP 400, e.g. `{"error": "settings.gross_margin_pct must be a number from 1 to 90"}`.
 
 - Loads the company’s latest row from `company_snapshot`, plus `jurisdiction`, `last_accounts_type`, `company_status`, and `date_of_creation` from `company` and SIC codes from `company_sic`.
 - Runs `model_v2.build_features` and `model_v2.predict`. `prediction` is still the evaluated 1/3 rule: probability ≥ `threshold_default` (1/3) → `higher_risk`, otherwise `lower_risk`.
-- **Recommended terms (`decision`).** With V = monthly order, G = 12 × V × margin (yearly gross profit from the customer), w = walk-away share and p = the model's probability, each option's expected cost = p × exposure + (1 − p) × lost share × G:
+- **Recommended terms (`decision`).** With V = monthly order, G = 12 × V × margin (yearly gross profit from the customer), w = walk-away share (`walkaway_pct`), s30 = `walkaway_30day_share_pct` / 100, sD = `walkaway_deposit_share_pct` / 100 and p = the model's probability, each option's expected cost = p × exposure + (1 − p) × lost share × G:
   - `Offer 60-day terms`: exposure 2 × V, lost share 0
-  - `Offer 30-day terms`: exposure 1 × V, lost share w / 3
-  - `Take a 50% deposit, 30 days on the rest`: exposure 0.5 × V, lost share 2w / 3
+  - `Offer 30-day terms`: exposure 1 × V, lost share s30 × w (default w / 3)
+  - `Take a 50% deposit, 30 days on the rest`: exposure 0.5 × V, lost share sD × w (default 2w / 3)
   - `Ask for payment upfront`: exposure 0, lost share w
   
   The recommended option has the lowest expected cost; on a tie within £1, the more lenient option (higher in the list) wins. With the defaults, upfront payment beats 60-day terms once p > about 1/3, the rule v2 was evaluated with.
-- Returns `company_number`, `company_name`, `status_today`, `incorporated`, `as_of_date`, `probability`, `band`, `prediction`, `decision`, `options`, `settings`, `confidence`, `reasons`, `average_probability`, and `companies_house_url`.
+- Returns `company_number`, `company_name`, `status_today`, `incorporated`, `as_of_date`, `probability`, `band`, `prediction`, `decision`, `options`, `settings`, `assumptions`, `confidence`, `reasons`, `average_probability`, and `companies_house_url`.
 - `confidence` is `{"level": "low" | "normal", "reasons": [...]}`. The level is `low` when the score rests on very little information: no accounts filed yet, the company is less than 18 months old, or fewer than 5 filings on record. Each condition that applies adds one reason.
 - `reasons` groups the model's per-feature contributions into plain-English signs (`raising` and `lowering`), each with `key`, `text`, and `effect_points`. `average_probability` is the average company's chance from the model. `companies_house_url` links to that company's filing history on Companies House. Effect points are 100 × the model's contribution for that sign, so they add up to 100 × (`probability` − `average_probability`). `reasons.other_points` (PRD-14) is the part not covered by the signs shown in `raising` and `lowering` (smaller signs, surprising signs and rounding), so round(100 × `average_probability`) + shown points + `other_points` = round(100 × `probability`).
-- `options` lists all four options as `{"option", "expected_cost_gbp"}`, in the order above. `settings` echoes the settings used (defaults filled in).
+- `options` lists all four options as `{"option", "expected_cost_gbp"}`, in the order above. `settings` echoes the settings used (defaults filled in). `assumptions` (PRD-18) lists every assumption behind the costs in plain English, so the page can show them next to "Your numbers". Lost profit is counted over 12 months.
 - Missing `company_number` → HTTP 400. Company not found, or no snapshot rows → HTTP 404.
 
 **Guardrails (PRD-13).** Business rules on top of the model. They never change `probability`, `band` or `prediction`.

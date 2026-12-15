@@ -392,14 +392,48 @@ def reasons(row, contributions, probability):
     }
 
 
-DEFAULT_SETTINGS = {"monthly_order_gbp": 4500.0, "gross_margin_pct": 28.0, "walkaway_pct": 30.0}
-SETTING_RANGES = {"monthly_order_gbp": (100, 1_000_000), "gross_margin_pct": (1, 90), "walkaway_pct": (0, 100)}
-TERMS = [  # (label, months of orders owed if they fail, share of walk-away)
+DEFAULT_SETTINGS = {
+    "monthly_order_gbp": 4500.0,
+    "gross_margin_pct": 28.0,
+    "walkaway_pct": 30.0,
+    # PRD-18: of the good customers who'd leave over upfront payment, the share who'd also
+    # leave over 30-day terms / over a 50% deposit. Defaults keep the original 1/3 and 2/3.
+    "walkaway_30day_share_pct": 100 / 3,
+    "walkaway_deposit_share_pct": 200 / 3,
+}
+SETTING_RANGES = {
+    "monthly_order_gbp": (100, 1_000_000),
+    "gross_margin_pct": (1, 90),
+    "walkaway_pct": (0, 100),
+    "walkaway_30day_share_pct": (0, 100),
+    "walkaway_deposit_share_pct": (0, 100),
+}
+TERMS = [  # (label, months of orders owed if they fail, setting with its share of walk-away, or a fixed share)
     ("Offer 60-day terms", 2.0, 0.0),
-    ("Offer 30-day terms", 1.0, 1 / 3),
-    ("Take a 50% deposit, 30 days on the rest", 0.5, 2 / 3),
+    ("Offer 30-day terms", 1.0, "walkaway_30day_share_pct"),
+    ("Take a 50% deposit, 30 days on the rest", 0.5, "walkaway_deposit_share_pct"),
     ("Ask for payment upfront", 0.0, 1.0),
 ]
+
+
+def assumptions(settings):
+    """PRD-18: every assumption behind the expected costs, in plain English."""
+    walkaway = settings["walkaway_pct"]
+    share_30 = settings["walkaway_30day_share_pct"]
+    share_dep = settings["walkaway_deposit_share_pct"]
+    order = settings["monthly_order_gbp"]
+    return [
+        f"This customer orders about £{order:,.0f} a month.",
+        f"Your gross margin is {settings['gross_margin_pct']:g}%. Lost profit is counted over 12 months.",
+        f"If the customer fails, you lose what they owe: 2 months of orders on 60-day terms, "
+        f"1 month on 30-day terms, half a month with a 50% deposit, nothing if they pay upfront.",
+        f"If you ask for payment upfront, {walkaway:g}% of good customers will go elsewhere.",
+        f"If you ask for 30-day terms, {share_30:.0f}% of those customers will leave "
+        f"({walkaway * share_30 / 100:.1f}% of good customers).",
+        f"If you ask for a 50% deposit, {share_dep:.0f}% of those customers will leave "
+        f"({walkaway * share_dep / 100:.1f}% of good customers).",
+        "60-day terms lose no customers.",
+    ]
 
 
 def read_settings(body):
@@ -427,6 +461,8 @@ def recommend_terms(probability, settings, strictest_allowed=0):
     walkaway = settings["walkaway_pct"] / 100
     options = []
     for label, months_owed, walk_share in TERMS:
+        if isinstance(walk_share, str):
+            walk_share = settings[walk_share] / 100
         cost = probability * months_owed * order + (1 - probability) * walk_share * walkaway * yearly_profit
         options.append({"option": label, "expected_cost_gbp": round(cost, 2)})
     best = options[strictest_allowed]
@@ -598,6 +634,7 @@ def api_predict():
             "decision": decision,
             "options": options,
             "settings": settings,
+            "assumptions": assumptions(settings),
             "confidence": confidence_info,
             "reasons": reasons(row, contributions, probability),
             "average_probability": round(model_v2.AVERAGE_PROBABILITY, 4),
