@@ -1,6 +1,6 @@
 // App shell: left sidebar on every page, routes, "Your numbers" drawer. Flask returns index.html for any
 // non-/api path, so these URLs also work on refresh in production.
-import { BookOpen, LayoutDashboard, ListChecks, Menu, SlidersHorizontal } from "lucide-react";
+import { BookOpen, CircleHelp, LayoutDashboard, ListChecks, Menu, SlidersHorizontal } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, Navigate, NavLink, Route, Routes, useSearchParams } from "react-router-dom";
 import logo from "./assets/logo.svg";
@@ -76,7 +76,6 @@ function Sidebar({ onOpenSettings }) {
   );
 }
 
-/** Old links like /check?company=123 still work. */
 function LegacyCheck() {
   const [params] = useSearchParams();
   const company = params.get("company");
@@ -87,8 +86,12 @@ function NotFound() {
   useEffect(() => {
     document.title = "Page not found · RedFlag";
   }, []);
+
   return (
     <div className="empty-state">
+      <div className="empty-state-icon">
+        <CircleHelp size={21} aria-hidden="true" />
+      </div>
       <p>
         <strong>Page not found.</strong>
       </p>
@@ -101,6 +104,7 @@ function NotFound() {
 
 function Shell() {
   const [settingsOpen, setSettingsOpen] = useState(false);
+
   return (
     <div className="shell">
       <Sidebar onOpenSettings={() => setSettingsOpen(true)} />

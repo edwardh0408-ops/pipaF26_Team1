@@ -1,7 +1,15 @@
 // "Your numbers": slide-out panel opened from the sidebar. Validated before use (PRD-15).
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { DEFAULT_SETTINGS, SETTING_FIELDS, SettingsContext, loadSettings, saveSettings, settingErrors, useSettings } from "./settings";
+import {
+  DEFAULT_SETTINGS,
+  SETTING_FIELDS,
+  SettingsContext,
+  loadSettings,
+  saveSettings,
+  settingErrors,
+  useSettings,
+} from "./settings";
 
 const HELP = {
   monthly_order_gbp: "How much this kind of customer usually orders from you each month.",
@@ -62,9 +70,11 @@ export function SettingsDrawer({ open, onClose }) {
             <X size={20} aria-hidden="true" />
           </button>
         </div>
+
         <p className="muted small">
           RedFlag uses these to pick the payment terms that cost you least. Changes apply straight away.
         </p>
+
         {SETTING_FIELDS.map((field) => (
           <div key={field.key} className="setting-field">
             <label htmlFor={"setting-" + field.key}>{field.label}</label>
@@ -89,9 +99,11 @@ export function SettingsDrawer({ open, onClose }) {
             ) : null}
           </div>
         ))}
+
         {Object.keys(errors).length > 0 ? (
           <p className="muted small">Until this is fixed, RedFlag keeps using your last valid numbers.</p>
         ) : null}
+
         <div className="button-row">
           <button type="button" className="button button-primary" onClick={onClose}>
             Done

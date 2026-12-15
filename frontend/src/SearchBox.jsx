@@ -7,11 +7,11 @@ import { formatDate, formatStatus, isCompanyNumber, normaliseNumber } from "./fo
 
 const SEARCH_DELAY_MS = 300;
 
-/** Bold the part of the name that matches what was typed. */
 function Highlight({ text, query }) {
   const q = query.trim();
   const index = q ? text.toLowerCase().indexOf(q.toLowerCase()) : -1;
   if (index < 0) return text;
+
   return (
     <>
       {text.slice(0, index)}
@@ -52,6 +52,7 @@ export default function SearchBox({ large = false, showExamples = false }) {
     setQuery(value);
     setMessage("");
     setNoMatch("");
+
     const q = value.trim();
     if (q.length < 2 || isCompanyNumber(q)) {
       request.current += 1;
@@ -63,24 +64,28 @@ export default function SearchBox({ large = false, showExamples = false }) {
   function runSearch(q, live) {
     const id = ++request.current;
     if (!live) setMessage("Searching…");
+
     fetch(`/api/search?q=${encodeURIComponent(q)}`)
       .then((response) => response.json().then((data) => ({ ok: response.ok, data })))
       .then(({ ok, data }) => {
         if (id !== request.current) return;
         setActiveIndex(-1);
         setMessage("");
+
         if (!ok || !Array.isArray(data)) {
           setMessage("Search isn't working right now. Please try again.");
           setResults([]);
           setOpen(false);
           return;
         }
+
         if (data.length === 0) {
           setNoMatch(q);
           setResults([]);
           setOpen(false);
           return;
         }
+
         setNoMatch("");
         setResults(data);
         setOpen(true);
@@ -95,23 +100,28 @@ export default function SearchBox({ large = false, showExamples = false }) {
   function onSubmit(event) {
     event.preventDefault();
     const q = query.trim();
+
     if (isCompanyNumber(q)) {
       openCompany(q);
       return;
     }
+
     if (open && activeIndex >= 0) {
       openCompany(results[activeIndex].company_number);
       return;
     }
+
     if (q.length < 2) {
       setMessage("Type at least 2 letters of the name, or the company number.");
       return;
     }
+
     runSearch(q, false);
   }
 
   function onKeyDown(event) {
     if (!open || results.length === 0) return;
+
     if (event.key === "ArrowDown") {
       event.preventDefault();
       setActiveIndex((i) => (i + 1) % results.length);
@@ -156,6 +166,7 @@ export default function SearchBox({ large = false, showExamples = false }) {
           </button>
         </div>
       </form>
+
       {showList ? (
         <ul className="search-results" id="search-results" role="listbox" aria-label="Matching companies">
           {results.map((item, index) => (
@@ -179,6 +190,7 @@ export default function SearchBox({ large = false, showExamples = false }) {
           ))}
         </ul>
       ) : null}
+
       <div aria-live="polite">
         {message ? <p className="message muted">{message}</p> : null}
         {noMatch ? (
@@ -188,6 +200,7 @@ export default function SearchBox({ large = false, showExamples = false }) {
           </p>
         ) : null}
       </div>
+
       {showExamples || noMatch ? (
         <Examples onSelect={openCompany} title={noMatch ? "Try one of these:" : "Or try an example:"} />
       ) : null}

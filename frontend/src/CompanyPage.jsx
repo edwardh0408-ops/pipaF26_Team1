@@ -1,5 +1,5 @@
 // /company/:number — one company's grade, recommended terms and reasons, with save / PDF / Companies House.
-import { ArrowLeft, Check, ExternalLink, FileDown, Plus } from "lucide-react";
+import { ArrowLeft, Building2, Check, ExternalLink, FileDown, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useCustomers } from "./customers";
@@ -22,6 +22,7 @@ export default function CompanyPage() {
     const id = ++request.current;
     setLoading(true);
     setError("");
+
     fetch("/api/predict", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -31,6 +32,7 @@ export default function CompanyPage() {
       .then(({ ok, status, body }) => {
         if (id !== request.current) return;
         setLoading(false);
+
         if (!ok) {
           setData(null);
           setError(
@@ -40,6 +42,7 @@ export default function CompanyPage() {
           );
           return;
         }
+
         setData(body);
         refresh(body);
         document.title = `${body.company_name} · RedFlag`;
@@ -66,6 +69,9 @@ export default function CompanyPage() {
 
       {error ? (
         <div className="empty-state">
+          <div className="empty-state-icon">
+            <Building2 size={21} aria-hidden="true" />
+          </div>
           <p>{error}</p>
           <Link to="/" className="button">
             Back to the dashboard
@@ -110,9 +116,9 @@ export default function CompanyPage() {
   );
 }
 
-/** Only shown in the PDF / printout. */
 export function PrintHeader() {
   const today = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric" }).format(new Date());
+
   return (
     <div className="print-only print-header">
       <strong>RedFlag credit report</strong>

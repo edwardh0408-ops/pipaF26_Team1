@@ -1,5 +1,3 @@
-// PRD-12: redesigned risk card. Alerts on top, grade + A–E scale, recommendation callout,
-// "Why this score" as a diverging bar chart that adds up (PRD-14). Guardrails from PRD-13.
 import { AlertTriangle, CheckCircle2, Info, OctagonX } from "lucide-react";
 import { formatDate, formatStatus } from "./format";
 
@@ -15,8 +13,8 @@ const BANDS = {
 const LETTERS = ["A", "B", "C", "D", "E"];
 
 function GuardrailBanner({ data }) {
-  // PRD-13: business rules shown at the top of the card. They never change the model's score.
   const confidence = data.confidence;
+
   if (data.override === "not_trading") {
     return (
       <div className="alert alert-red" role="alert">
@@ -29,6 +27,7 @@ function GuardrailBanner({ data }) {
       </div>
     );
   }
+
   if (data.override === "never_filed") {
     return (
       <div className="alert alert-red" role="alert">
@@ -41,6 +40,7 @@ function GuardrailBanner({ data }) {
       </div>
     );
   }
+
   if (confidence && confidence.level === "low") {
     return (
       <div className="alert alert-yellow" role="status">
@@ -53,10 +53,10 @@ function GuardrailBanner({ data }) {
       </div>
     );
   }
+
   return null;
 }
 
-/** A–E scale with this company's grade marked. Letters are always printed, never colour alone. */
 function BandScale({ band }) {
   return (
     <div className="band-scale" aria-label={`Grade ${band} on a scale from A (safest) to E (riskiest)`}>
@@ -75,11 +75,11 @@ function BandScale({ band }) {
   );
 }
 
-/** One row of the diverging chart: label | bar from the centre line | signed points. */
 function ReasonBar({ label, points, max }) {
   const width = max > 0 ? Math.min(50, (Math.abs(points) / max) * 50) : 0;
   const up = points > 0;
   const sign = up ? "+" : "";
+
   return (
     <li className="reason-row" title={`${label}: ${sign}${points} points`}>
       <span className="reason-label">{label}</span>
@@ -182,31 +182,31 @@ function Terms({ data }) {
       ) : null}
       <details className="see-why">
         <summary>See why: expected cost of each option</summary>
-      <div className="table-scroll">
-        <table className="options">
-          <thead>
-            <tr>
-              <th>Option</th>
-              <th className="num">Expected cost to you</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.options.map((option) => (
-              <tr key={option.option} className={option.option === data.decision ? "best" : undefined}>
-                <td>
-                  {option.option === data.decision ? "✓ " : ""}
-                  {option.option}
-                </td>
-                <td className="num">{GBP.format(option.expected_cost_gbp)}</td>
+        <div className="table-scroll">
+          <table className="options">
+            <thead>
+              <tr>
+                <th>Option</th>
+                <th className="num">Expected cost to you</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <p className="muted small">
-        Expected cost = chance they fail × money they&apos;d owe you + chance they&apos;re fine × profit you&apos;d
-        lose if stricter terms drive them away. Based on your numbers (change them under ⚙ Your numbers).
-      </p>
+            </thead>
+            <tbody>
+              {data.options.map((option) => (
+                <tr key={option.option} className={option.option === data.decision ? "best" : undefined}>
+                  <td>
+                    {option.option === data.decision ? "✓ " : ""}
+                    {option.option}
+                  </td>
+                  <td className="num">{GBP.format(option.expected_cost_gbp)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="muted small">
+          Expected cost = chance they fail × money they&apos;d owe you + chance they&apos;re fine × profit you&apos;d
+          lose if stricter terms drive them away. Based on your numbers (change them under ⚙ Your numbers).
+        </p>
       </details>
     </section>
   );
@@ -293,7 +293,6 @@ export default function RiskCard({ data }) {
   );
 }
 
-/** Placeholder shown while the model runs (PRD-12: skeleton instead of "Running model…"). */
 export function RiskCardSkeleton() {
   return (
     <div className="card skeleton-card" aria-hidden="true">

@@ -1,5 +1,5 @@
 // Dashboard: search, then "Your customers" (saved in this browser), riskiest first.
-import { ListChecks, Trash2 } from "lucide-react";
+import { ListChecks, Trash2, Users } from "lucide-react";
 import { useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { riskOrder, useCustomers } from "./customers";
@@ -55,12 +55,13 @@ export default function Dashboard() {
 
         {customers.length === 0 ? (
           <div className="empty-state">
+            <div className="empty-state-icon">
+              <Users size={21} aria-hidden="true" />
+            </div>
             <p>
               <strong>No customers yet.</strong>
             </p>
-            <p className="muted">
-              Search a company above and press &ldquo;Add to my customers&rdquo;, or screen a whole list at once.
-            </p>
+            <p className="muted">Search a company above to add your first customer.</p>
           </div>
         ) : (
           <div className="table-card">

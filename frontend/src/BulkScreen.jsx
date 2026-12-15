@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useCustomers } from "./customers";
 import GradeBadge from "./GradeBadge";
 import { formatStatus, isCompanyNumber, normaliseNumber } from "./format";
+
 const MAX_COMPANIES = 50;
 const SAMPLE_LIST = [
   "12033759", "10195922", "SC507869", "11199560", "NI656894",
@@ -22,21 +23,19 @@ function pounds(value) {
   return "£" + POUNDS.format(Math.round(value));
 }
 
-/**
- * PRD-15: one number per line or comma. "sc 507869" counts as one number; a line that is not
- * a number as a whole is split on spaces. Invalid text is echoed as typed, not in capitals.
- */
 function parseList(text) {
   const seen = new Set();
   const valid = [];
   const invalid = [];
   const tokens = [];
+
   for (const piece of text.split(/[\n,;]+/)) {
     const trimmed = piece.trim();
     if (trimmed === "") continue;
     if (isCompanyNumber(trimmed)) tokens.push(trimmed);
     else tokens.push(...trimmed.split(/\s+/));
   }
+
   for (const raw of tokens) {
     if (isCompanyNumber(raw)) {
       const number = normaliseNumber(raw);
@@ -47,6 +46,7 @@ function parseList(text) {
       invalid.push(raw);
     }
   }
+
   return { valid, invalid };
 }
 
@@ -56,7 +56,6 @@ function optionCost(data, label) {
 }
 
 function summarise(rows) {
-  // PRD-13: companies that have already failed are listed separately and left out of the money figures.
   const found = rows.filter((r) => r.status === "ok").map((r) => r.data);
   const ok = found.filter((d) => d.override !== "not_trading");
   const failed = found.length - ok.length;
@@ -66,6 +65,7 @@ function summarise(rows) {
   let cost60 = 0;
   let costRedFlag = 0;
   const counts = Object.fromEntries(COUNT_LABELS.map(([label]) => [label, 0]));
+
   for (const d of ok) {
     const p = d.probability;
     const owed = 2 * d.settings.monthly_order_gbp;
@@ -75,6 +75,7 @@ function summarise(rows) {
     costRedFlag += optionCost(d, d.decision);
     if (d.decision in counts) counts[d.decision] += 1;
   }
+
   return {
     n: ok.length,
     failed,
@@ -115,6 +116,7 @@ export default function BulkScreen({ settings, onSelect }) {
   async function screen(listText = text) {
     const { valid, invalid } = parseList(listText);
     const newNotices = [];
+
     if (invalid.length > 0) newNotices.push(`Not recognised as company numbers: ${invalid.join(", ")}`);
     if (valid.length === 0) {
       setNotices(newNotices);
@@ -123,6 +125,7 @@ export default function BulkScreen({ settings, onSelect }) {
       return;
     }
     if (valid.length > MAX_COMPANIES) newNotices.push(`Only the first ${MAX_COMPANIES} were checked.`);
+
     const numbers = valid.slice(0, MAX_COMPANIES);
     setNotices(newNotices);
     setError("");
@@ -134,6 +137,7 @@ export default function BulkScreen({ settings, onSelect }) {
     let next = 0;
     let done = 0;
     setProgress(`Checked 0 of ${numbers.length}…`);
+
     async function worker() {
       while (next < numbers.length) {
         const index = next++;
@@ -142,13 +146,14 @@ export default function BulkScreen({ settings, onSelect }) {
         setProgress(`Checked ${done} of ${numbers.length}…`);
       }
     }
+
     await Promise.all(Array.from({ length: Math.min(PARALLEL, numbers.length) }, worker));
 
-    // Already failed first, then riskiest.
     const rank = (d) => (d.override === "not_trading" ? 0 : 1);
     const ok = results
       .filter((r) => r.status === "ok")
       .sort((a, b) => rank(a.data) - rank(b.data) || b.data.probability - a.data.probability);
+
     setRows([...ok, ...results.filter((r) => r.status !== "ok")]);
     setProgress("");
     setRunning(false);
@@ -163,15 +168,25 @@ export default function BulkScreen({ settings, onSelect }) {
   function downloadCsv() {
     const quote = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const lines = [["company_number", "company_name", "grade", "chance_pct", "recommended_terms", "status"].join(",")];
+
     for (const r of rows) {
       if (r.status === "ok") {
         const d = r.data;
         const grade = d.display_band === null ? "" : d.display_band || d.band;
-        lines.push([d.company_number, d.company_name, grade, Math.round(d.probability * 100), d.decision, formatStatus(d.status_today)].map(quote).join(","));
+        lines.push(
+          [d.company_number, d.company_name, grade, Math.round(d.probability * 100), d.decision, formatStatus(d.status_today)]
+            .map(quote)
+            .join(","),
+        );
       } else {
-        lines.push([r.number, r.status === "not_found" ? "Not covered yet" : "Could not check", "", "", "", ""].map(quote).join(","));
+        lines.push(
+          [r.number, r.status === "not_found" ? "Not covered yet" : "Could not check", "", "", "", ""]
+            .map(quote)
+            .join(","),
+        );
       }
     }
+
     const blob = new Blob([lines.join("\n")], { type: "text/csv" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -192,7 +207,7 @@ export default function BulkScreen({ settings, onSelect }) {
 
   return (
     <>
-      <section className="card no-print">
+      <section className="card bulk-input-card no-print">
         <label htmlFor="bulk-input">Company numbers, one per line or separated by commas (up to 50)</label>
         <textarea
           id="bulk-input"
@@ -229,7 +244,9 @@ export default function BulkScreen({ settings, onSelect }) {
               <span className="muted small">Bad year (1 in 10): {pounds(summary.badCase)}</span>
             </div>
             <div className="stat">
-              <span className="stat-label">{saving >= 0 ? "You save by following RedFlag" : "Extra cost of following RedFlag"}</span>
+              <span className="stat-label">
+                {saving >= 0 ? "You save by following RedFlag" : "Extra cost of following RedFlag"}
+              </span>
               <strong className="stat-value text-good">{pounds(Math.abs(saving))}</strong>
               <span className="muted small">
                 {COUNT_LABELS.map(([label, short]) => `${summary.counts[label]} ${short}`).join(" · ")}
