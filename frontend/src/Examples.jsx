@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { formatStatus } from "./format";
 
-const EXAMPLES = ["12033759", "toppolis", "10195922", "SC507869", "11199560"];
+const EXAMPLES = ["12033759", "toppolis", "SC507869", "11199560"];
 
 async function lookUp(query) {
   try {
@@ -43,7 +43,7 @@ export default function Examples({ onSelect, title = "Try an example:" }) {
         {companies.map((c) => (
           <li key={c.company_number}>
             <button type="button" className="example-chip" onClick={() => onSelect(c.company_number)}>
-              {c.company_name}
+              <span className="example-name">{c.company_name}</span>
               <span className={c.status_today === "active" ? "chip-status" : "chip-status chip-status-failed"}>
                 {formatStatus(c.status_today)}
               </span>

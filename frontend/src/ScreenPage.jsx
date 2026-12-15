@@ -33,24 +33,30 @@ export default function ScreenPage() {
         </div>
         <aside className="screen-guide">
           <div className="guide-kicker">QUICK GUIDE</div>
-          <h2>Screen your list in three steps</h2>
+          <h2>Screen your list in four steps</h2>
           <ol>
             <li>
               <div>
                 <strong>Paste company numbers</strong>
-                One number per line or separate them with commas.
+                One per line, or upload a CSV.
               </div>
             </li>
             <li>
               <div>
-                <strong>Review the results</strong>
-                The riskiest companies appear first.
+                <strong>Check the list</strong>
+                Each company is scored in seconds.
+              </div>
+            </li>
+            <li>
+              <div>
+                <strong>Read the grades</strong>
+                A is safest, E is riskiest. Failed companies say do not trade.
               </div>
             </li>
             <li>
               <div>
                 <strong>Save or export</strong>
-                Add the companies to your dashboard or download a report.
+                Add them to your dashboard, or download a CSV or PDF.
               </div>
             </li>
           </ol>

@@ -83,33 +83,37 @@ export default function CompanyPage() {
 
       {data ? (
         <>
-          <div className="actions no-print">
-            {saved ? (
-              <button type="button" className="button button-saved" onClick={() => remove(data.company_number)}>
-                <Check size={16} aria-hidden="true" /> In your customers
-              </button>
-            ) : (
-              <button type="button" className="button button-primary" onClick={() => save(data)}>
-                <Plus size={16} aria-hidden="true" /> Add to my customers
-              </button>
-            )}
-            <button
-              type="button"
-              className="button"
-              onClick={() => {
-                document.querySelectorAll("details.see-why").forEach((d) => (d.open = true));
-                window.print();
-              }}
-            >
-              <FileDown size={16} aria-hidden="true" /> Export PDF
-            </button>
-            <a className="button" href={data.companies_house_url} target="_blank" rel="noopener noreferrer">
-              <ExternalLink size={16} aria-hidden="true" /> Companies House
-            </a>
-            {loading ? <span className="muted small">Updating…</span> : null}
-          </div>
           <PrintHeader />
-          <RiskCard data={data} />
+          <RiskCard
+            data={data}
+            actions={
+              <div className="actions company-actions no-print">
+                  {saved ? (
+                    <button type="button" className="button button-saved" onClick={() => remove(data.company_number)}>
+                      <Check size={16} aria-hidden="true" /> In your customers
+                    </button>
+                  ) : (
+                    <button type="button" className="button button-primary" onClick={() => save(data)}>
+                      <Plus size={16} aria-hidden="true" /> Add to my customers
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="button"
+                    onClick={() => {
+                      document.querySelectorAll("details.see-why").forEach((d) => (d.open = true));
+                      window.print();
+                    }}
+                  >
+                    <FileDown size={16} aria-hidden="true" /> Export PDF
+                  </button>
+                  <a className="button" href={data.companies_house_url} target="_blank" rel="noopener noreferrer">
+                    <ExternalLink size={16} aria-hidden="true" /> Companies House
+                  </a>
+                  {loading ? <span className="muted small">Updating…</span> : null}
+                </div>
+            }
+          />
         </>
       ) : null}
     </>
