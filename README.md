@@ -119,6 +119,19 @@ Each setting is optional; a missing one uses its default. A value that is not a 
 
 **Risk card.** The page shows the result as a card: the company name and its Companies House status today (in red, with a warning, when it is not `active`), an A–E band badge with its label and meaning, the % chance of insolvency or strike-off, a Low confidence notice when `confidence.level` is `low`, a "Why this score" section with raising/lowering signs and a Companies House link, the recommended terms with each option's expected cost (the cheapest highlighted), and a footer with the data date. Bands compare a company with the others RedFlag has studied (A = safest fifth, E = riskiest fifth).
 
+### `POST /api/predict_batch` (PRD-17)
+
+Scores up to 200 companies in one request and one database query, so the list screener doesn't fire one request per company. `/api/predict` is unchanged.
+
+```json
+{"companies": ["12033759", {"company_number": "SC507869", "monthly_order_gbp": 900}],
+ "settings": {"gross_margin_pct": 30}}
+```
+
+- Each item is a company number, or an object with `company_number` and an optional `monthly_order_gbp` for that customer (real customers differ in size; it overrides `settings.monthly_order_gbp` for that company only).
+- Returns `{"results": [...], "not_found": [...], "settings": {...}}`. Each result has exactly the same fields as `/api/predict`. Results keep the order given; repeated numbers are scored once; numbers with no snapshot data are listed in `not_found`.
+- Empty or missing list, more than 200 items, an item without a number, or a bad setting → HTTP 400 with `{"error": "..."}`.
+
 ### `GET /api/health`
 
 For Railway's health check. Returns `{"status": "ok", "db": true, "model": "v2"}` (HTTP 200), or `"status": "degraded", "db": false` with HTTP 503 when the database can't be reached.

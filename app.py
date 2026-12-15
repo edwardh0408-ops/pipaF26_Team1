@@ -87,6 +87,14 @@ ORDER BY s.as_of_date DESC
 LIMIT 1
 """
 
+# PRD-17: the same row for many companies in one round trip (latest snapshot per company).
+BATCH_FEATURES_QUERY = (
+    FEATURES_QUERY.replace("SELECT\n    c.company_number,", "SELECT DISTINCT ON (c.company_number)\n    c.company_number,", 1)
+    .replace("WHERE c.company_number = %s\nORDER BY s.as_of_date DESC\nLIMIT 1", "WHERE c.company_number = ANY(%s)\nORDER BY c.company_number, s.as_of_date DESC")
+)
+assert "DISTINCT ON" in BATCH_FEATURES_QUERY and "ANY(%s)" in BATCH_FEATURES_QUERY
+BATCH_LIMIT = 200
+
 
 def get_database_url():
     database_url = os.environ.get("DATABASE_URL")
@@ -605,6 +613,11 @@ def api_predict():
     if row is None:
         return jsonify({"error": f"No snapshot data for company {company_number}"}), 404
 
+    return jsonify(score(row, settings))
+
+
+def score(row, settings):
+    """Model + guardrails + recommended terms for one database row (shared by predict and predict_batch)."""
     row = sic_and_count(row)
     probability, contributions = model_v2.predict(model_v2.build_features(row))
     higher_risk = probability >= model_v2.MODEL["threshold_default"]
@@ -619,29 +632,80 @@ def api_predict():
         display_band = None
     elif override in ("never_filed", "limited_data"):
         display_band = None
-    return jsonify(
-        {
-            "company_number": row["company_number"],
-            "company_name": row["company_name"],
-            "status_today": row["status_today"],
-            "incorporated": format_incorporated(row["incorporated"]),
-            "as_of_date": format_incorporated(row["as_of_date"]),
-            "probability": round(probability, 4),
-            "band": band,
-            "display_band": display_band,
-            "override": override,
-            "prediction": "higher_risk" if higher_risk else "lower_risk",
-            "decision": decision,
-            "options": options,
-            "settings": settings,
-            "assumptions": assumptions(settings),
-            "confidence": confidence_info,
-            "reasons": reasons(row, contributions, probability),
-            "average_probability": round(model_v2.AVERAGE_PROBABILITY, 4),
-            "companies_house_url": f"https://find-and-update.company-information.service.gov.uk/company/{row['company_number']}/filing-history",
-        }
-    )
+
+    return {
+        "company_number": row["company_number"],
+        "company_name": row["company_name"],
+        "status_today": row["status_today"],
+        "incorporated": format_incorporated(row["incorporated"]),
+        "as_of_date": format_incorporated(row["as_of_date"]),
+        "probability": round(probability, 4),
+        "band": band,
+        "display_band": display_band,
+        "override": override,
+        "prediction": "higher_risk" if higher_risk else "lower_risk",
+        "decision": decision,
+        "options": options,
+        "settings": settings,
+        "assumptions": assumptions(settings),
+        "confidence": confidence_info,
+        "reasons": reasons(row, contributions, probability),
+        "average_probability": round(model_v2.AVERAGE_PROBABILITY, 4),
+        "companies_house_url": f"https://find-and-update.company-information.service.gov.uk/company/{row['company_number']}/filing-history",
+    }
 
 
+@app.route("/api/predict_batch", methods=["POST"])
+def api_predict_batch():
+    """PRD-17: score up to BATCH_LIMIT companies in one request and one database query.
+
+    Body: {"companies": ["12033759", {"company_number": "SC507869", "monthly_order_gbp": 900}, ...],
+           "settings": {...}}  (settings as in /api/predict; a per-company monthly order overrides it)
+    """
+    body = request.get_json(silent=True)
+    items = body.get("companies") if isinstance(body, dict) else None
+    if not isinstance(items, list) or not items:
+        return jsonify({"error": "companies must be a non-empty list"}), 400
+    if len(items) > BATCH_LIMIT:
+        return jsonify({"error": f"At most {BATCH_LIMIT} companies per request"}), 400
+    settings, error = read_settings(body)
+    if error:
+        return jsonify({"error": error}), 400
+
+    wanted = []  # (company_number, settings for that company), in the order given
+    for i, item in enumerate(items):
+        own = {}
+        if isinstance(item, dict):
+            number = item.get("company_number")
+            if "monthly_order_gbp" in item:
+                own["monthly_order_gbp"] = item["monthly_order_gbp"]
+        else:
+            number = item
+        if not isinstance(number, str) or not number.strip():
+            return jsonify({"error": f"companies[{i}] needs a company number"}), 400
+        company_settings = settings
+        if own:
+            company_settings, error = read_settings({"settings": {**settings, **own}})
+            if error:
+                return jsonify({"error": f"companies[{i}]: {error}"}), 400
+        wanted.append((number.strip().upper(), company_settings))
+
+    numbers = sorted({number for number, _ in wanted})
+    with db_cursor() as cur:
+        cur.execute(BATCH_FEATURES_QUERY, (numbers,))
+        rows = {row["company_number"]: row for row in cur.fetchall()}
+
+    results, not_found, seen = [], [], set()
+    for number, company_settings in wanted:
+        if number in seen:
+            continue
+        seen.add(number)
+        if number in rows:
+            results.append(score(rows[number], company_settings))
+        else:
+            not_found.append(number)
+    return jsonify({"results": results, "not_found": not_found, "settings": settings})
+
+  
 if __name__ == "__main__":
     app.run(debug=True)
