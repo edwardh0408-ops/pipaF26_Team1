@@ -252,7 +252,7 @@ def is_counterintuitive(key, effect, row):
     return False
 
 
-def reasons(row, contributions):
+def reasons(row, contributions, probability):
     """Signs that moved this company's chance up or down by at least 0.5 points.
 
     Signs that contradict basic credit sense go in "surprising" instead of the top lists (PRD-13c).
@@ -271,10 +271,17 @@ def reasons(row, contributions):
             )
     signs.sort(key=lambda s: abs(s["effect_points"]), reverse=True)
     usual = [s for s in signs if not s["counterintuitive"]]
+    raising = [s for s in usual if s["effect_points"] > 0][:4]
+    lowering = [s for s in usual if s["effect_points"] < 0][:3]
+    # PRD-14: everything not shown (smaller signs, surprising ones, rounding) goes in "other factors",
+    # so average % + shown points + other points = this company's % exactly, as the card rounds them.
+    shown = sum(s["effect_points"] for s in raising + lowering)
+    other = round(100 * probability) - round(100 * model_v2.AVERAGE_PROBABILITY) - shown
     return {
-        "raising": [s for s in usual if s["effect_points"] > 0][:4],
-        "lowering": [s for s in usual if s["effect_points"] < 0][:3],
+        "raising": raising,
+        "lowering": lowering,
         "surprising": [s for s in signs if s["counterintuitive"]],
+        "other_points": round(other, 1),
     }
 
 
@@ -470,7 +477,7 @@ def api_predict():
             "options": options,
             "settings": settings,
             "confidence": confidence_info,
-            "reasons": reasons(row, contributions),
+            "reasons": reasons(row, contributions, probability),
             "average_probability": round(model_v2.AVERAGE_PROBABILITY, 4),
             "companies_house_url": f"https://find-and-update.company-information.service.gov.uk/company/{row['company_number']}/filing-history",
         }

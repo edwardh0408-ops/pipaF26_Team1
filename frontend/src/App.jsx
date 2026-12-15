@@ -242,8 +242,11 @@ function RiskCard({ data }) {
           Points show how far each sign moved this company&apos;s chance away from the average company (
           {Math.round(data.average_probability * 100)}%). Signs as of {formatDate(data.as_of_date)}.
         </p>
+        <p className="waterfall-line">
+          <span className="chip chip-neutral">{Math.round(data.average_probability * 100)}%</span> Average company
+        </p>
         {data.reasons.raising.length === 0 && data.reasons.lowering.length === 0 ? (
-          <p>No single sign moved this score much. It is close to the average company.</p>
+          <p>No single sign moved this score much.</p>
         ) : (
           <>
             {data.reasons.raising.length > 0 ? (
@@ -272,6 +275,21 @@ function RiskCard({ data }) {
             ) : null}
           </>
         )}
+        {typeof data.reasons.other_points === "number" ? (
+          <>
+            <p className="waterfall-line">
+              <span className={data.reasons.other_points > 0 ? "chip chip-up" : "chip chip-down"}>
+                {data.reasons.other_points > 0 ? "+" : ""}
+                {data.reasons.other_points} pts
+              </span>{" "}
+              Other factors (smaller signs{surprising.length > 0 ? ", the surprising patterns below" : ""} and
+              rounding)
+            </p>
+            <p className="waterfall-line waterfall-total">
+              <span className="chip chip-neutral">= {Math.round(data.probability * 100)}%</span> This company
+            </p>
+          </>
+        ) : null}
         {surprising.length > 0 ? (
           <details className="surprising">
             <summary>Other model patterns (may look surprising)</summary>
