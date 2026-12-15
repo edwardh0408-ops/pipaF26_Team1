@@ -1,5 +1,7 @@
 # RedFlag
 
+[![CI](https://github.com/edwardh0408-ops/pipaF26_Team1/actions/workflows/ci.yml/badge.svg)](https://github.com/edwardh0408-ops/pipaF26_Team1/actions/workflows/ci.yml)
+
 RedFlag helps a supplier decide whether to offer a UK restaurant or café credit terms. You search for a company by name or number and check it in one click. The backend runs model v2 on that company’s latest public-record snapshot, estimates the chance it ends in insolvency or compulsory strike-off, and turns that into a decision: **offer 60-day payment terms** or **ask for payment upfront**.
 
 **Model.** `model_v2.json` is the fitted v2 gradient-boosted trees (XGBoost, 500 trees of depth 2) exported by `train_v2.py` in the model repo. `model_v2.py` turns a company's latest snapshot into the 24 model features and walks the trees from JSON (the app needs no XGBoost). It returns the chance the company ends in insolvency or compulsory strike-off, plus how much each feature moved that chance. There is no fitting or evaluation code in this repo. To update the model, run `python train_v2.py` in the model repo and copy `outputs/v2_model.json` here unchanged.
@@ -67,6 +69,19 @@ cd frontend && npm install && npm run dev
 Open the URL Vite prints, usually [http://127.0.0.1:5173](http://127.0.0.1:5173). The dev server proxies `/api` to the Flask app on port 5000.
 
 On Railway, the Docker image builds the React app in a Node stage, copies that build into the Python image, and Gunicorn serves it (`gunicorn --bind 0.0.0.0:$PORT app:app`).
+
+## Tests (PRD-20)
+
+From the repo root:
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+`tests/test_api.py` needs no database: it swaps the database cursor for a small fake with four companies (a normal one, a dissolved one, one that never filed accounts, a brand-new one). It checks that the model still reproduces its stored check rows, the expected-cost formula and tie-break in `recommend_terms`, `read_settings` validation, `confidence`, every PRD-13 guardrail, that "Why this score" adds up (PRD-14), and the API: `/api/predict` (200, 400, 404), `/api/predict_batch`, `/api/search`, `/api/health`, and JSON errors when the database is down.
+
+**CI.** `.github/workflows/ci.yml` runs on every pull request and every push to `main`: `pytest` on Python 3.12, and `npm ci`, `npm run lint`, `npm run build` in `frontend/` on Node 22. A red check means don't merge.
 
 ## Routes
 
