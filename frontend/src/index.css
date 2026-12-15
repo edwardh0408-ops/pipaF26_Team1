@@ -400,3 +400,98 @@ textarea {
   outline: 3px solid #2563eb;
   outline-offset: 2px;
 }
+
+/* PRD-16: coverage, examples, data freshness */
+.coverage {
+  margin: -0.5rem 0 1rem;
+}
+
+.examples {
+  margin: 0.5rem 0 1rem;
+}
+
+.examples ul {
+  list-style: none;
+  padding: 0;
+  margin: 0.4rem 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.example-chip {
+  font: inherit;
+  font-size: 0.85rem;
+  padding: 0.3rem 0.7rem;
+  border: 1px solid #d0d0d0;
+  border-radius: 999px;
+  background: #fff;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.example-chip:hover {
+  border-color: #1a1a1a;
+}
+
+.chip-status {
+  font-size: 0.75rem;
+  padding: 0 0.4rem;
+  border-radius: 999px;
+  background: #e6f4ea;
+  color: #1a5c2e;
+}
+
+.chip-status-failed {
+  background: #fde8e7;
+  color: #8a1c12;
+}
+
+.freshness {
+  display: inline-block;
+  font-size: 0.8rem;
+  margin: 0 0 0.5rem;
+  padding: 0.1rem 0.6rem;
+  border-radius: 999px;
+  background: #f3f4f6;
+  color: #444;
+}
+
+/* PRD-13: guardrail banners */
+.alert {
+  border-radius: 6px;
+  padding: 0.6rem 0.8rem;
+  margin: 0.5rem 0 0.75rem;
+  border-left: 4px solid;
+}
+
+.alert-red {
+  background: #fde8e7;
+  border-color: #b42318;
+  color: #5c140e;
+}
+
+.alert-yellow {
+  background: #fff7ed;
+  border-color: #b54708;
+  color: #4a2a06;
+}
+
+.band-none {
+  background: #6b7280;
+}
+
+.recommendation-stop {
+  color: #b42318;
+}
+
+.surprising {
+  margin: 0.5rem 0;
+}
+
+.surprising summary {
+  cursor: pointer;
+  font-size: 0.9rem;
+}
