@@ -117,6 +117,18 @@ Each setting is optional; a missing one uses its default. A value that is not a 
 
 **Risk card.** The page shows the result as a card: the company name and its Companies House status today (in red, with a warning, when it is not `active`), an A–E band badge with its label and meaning, the % chance of insolvency or strike-off, a Low confidence notice when `confidence.level` is `low`, a "Why this score" section with raising/lowering signs and a Companies House link, the recommended terms with each option's expected cost (the cheapest highlighted), and a footer with the data date. Bands compare a company with the others RedFlag has studied (A = safest fifth, E = riskiest fifth).
 
+### `GET /api/health`
+
+For Railway's health check. Returns `{"status": "ok", "db": true, "model": "v2"}` (HTTP 200), or `"status": "degraded", "db": false` with HTTP 503 when the database can't be reached.
+
+### Errors, limits and caching (PRD-19)
+
+- Every `/api/*` error is JSON `{"error": "..."}`: 400 bad input, 404 not found, 429 too many requests, 503 database unavailable, 500 anything unexpected (details go to the server log, never to the browser).
+- Rate limit: 300 requests per minute per IP on `/api/*` (set `RATE_LIMIT_PER_MINUTE` to change it). `/api/health` is not limited.
+- Database connections come from a small pool per worker (`psycopg2.pool.ThreadedConnectionPool`, 1–5 connections, 5 s connect timeout).
+- `GET /api/model` is cacheable for 1 hour and `GET /api/search` for 60 seconds.
+- Production runs `gunicorn --workers 2 --threads 4 --timeout 30`. Python dependencies are pinned in `requirements.txt`.
+
 ### `GET /api/model`
 
 Returns `model`, `target`, `training_companies` and `track_record` from `model_v2.json` (no database access). The page uses it for the "How accurate is RedFlag?" section; if the request fails, that section is hidden.

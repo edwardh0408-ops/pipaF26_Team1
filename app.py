@@ -1,18 +1,34 @@
+import logging
 import os
+import threading
+import time
+from collections import defaultdict, deque
+from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
 
 import psycopg2
 from dotenv import load_dotenv
 from flask import Flask, jsonify, request, send_from_directory
+from psycopg2 import pool
 from psycopg2.extras import RealDictCursor
+from werkzeug.exceptions import HTTPException
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 import model_v2
 
 load_dotenv()
 
 app = Flask(__name__)
+# Railway sits behind one proxy: trust its X-Forwarded-For so rate limits see the real client IP.
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
 DIST_DIR = Path(__file__).resolve().parent / "frontend" / "dist"
+log = logging.getLogger("redflag")
+
+# PRD-19: limits and caching.
+RATE_LIMIT_PER_MINUTE = int(os.environ.get("RATE_LIMIT_PER_MINUTE", "300"))
+MODEL_CACHE_SECONDS = 3600
+SEARCH_CACHE_SECONDS = 60
 
 SEARCH_QUERY = """
 SELECT c.company_number, c.company_name, c.company_status AS status_today,
@@ -77,6 +93,97 @@ def get_database_url():
     if not database_url:
         raise RuntimeError("DATABASE_URL environment variable is not set")
     return database_url
+
+
+class DatabaseUnavailable(Exception):
+    """The database could not be reached or a query failed."""
+
+
+_pool = None
+_pool_lock = threading.Lock()
+
+
+def get_pool():
+    """One small connection pool per worker process, created on first use (PRD-19)."""
+    global _pool
+    if _pool is None:
+        with _pool_lock:
+            if _pool is None:
+                _pool = pool.ThreadedConnectionPool(1, 5, get_database_url(), connect_timeout=5)
+    return _pool
+
+
+@contextmanager
+def db_cursor():
+    """Borrow a pooled connection; any database error becomes DatabaseUnavailable (→ HTTP 503)."""
+    try:
+        conn = get_pool().getconn()
+    except (psycopg2.Error, RuntimeError) as exc:
+        log.exception("Could not get a database connection")
+        raise DatabaseUnavailable() from exc
+    broken = False
+    try:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            yield cur
+        conn.commit()
+    except psycopg2.Error as exc:
+        broken = conn.closed != 0 or isinstance(exc, (psycopg2.OperationalError, psycopg2.InterfaceError))
+        if not broken:
+            conn.rollback()
+        log.exception("Database query failed")
+        raise DatabaseUnavailable() from exc
+    finally:
+        get_pool().putconn(conn, close=broken)
+
+
+# ---- Simple per-IP rate limit for /api/* (in memory, per worker) ----
+_hits = defaultdict(deque)
+_hits_lock = threading.Lock()
+
+
+def rate_limited(ip):
+    now = time.monotonic()
+    with _hits_lock:
+        window = _hits[ip]
+        while window and now - window[0] > 60:
+            window.popleft()
+        if len(window) >= RATE_LIMIT_PER_MINUTE:
+            return True
+        window.append(now)
+        if len(_hits) > 10000:  # keep memory bounded
+            _hits.clear()
+        return False
+
+
+@app.before_request
+def limit_api():
+    if request.path.startswith("/api/") and request.path != "/api/health":
+        if rate_limited(request.remote_addr or "unknown"):
+            return jsonify({"error": "Too many requests. Please wait a minute and try again."}), 429
+    return None
+
+
+@app.errorhandler(DatabaseUnavailable)
+def database_unavailable(_exc):
+    return jsonify({"error": "The database is unavailable right now. Please try again shortly."}), 503
+
+
+@app.errorhandler(HTTPException)
+def http_error(exc):
+    """JSON errors for /api/*; normal pages keep Flask's default."""
+    if request.path.startswith("/api/"):
+        return jsonify({"error": exc.description or exc.name}), exc.code
+    return exc
+
+
+@app.errorhandler(Exception)
+def unexpected_error(exc):
+    if isinstance(exc, HTTPException):
+        return http_error(exc)
+    log.exception("Unhandled error on %s", request.path)
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "Something went wrong on our side. Please try again."}), 500
+    return "Internal Server Error", 500
 
 
 def format_incorporated(value):
@@ -397,10 +504,9 @@ def api_search():
     q = escape_like(q[:80])
     params = (f"%{q}%", f"{q}%", f"{q}%")
 
-    with psycopg2.connect(get_database_url()) as conn:
-        with conn.cursor(cursor_factory=RealDictCursor) as cur:
-            cur.execute(SEARCH_QUERY, params)
-            rows = cur.fetchall()
+    with db_cursor() as cur:
+        cur.execute(SEARCH_QUERY, params)
+        rows = cur.fetchall()
 
     results = [
         {
@@ -411,14 +517,29 @@ def api_search():
         }
         for row in rows
     ]
-    return jsonify(results)
+    response = jsonify(results)
+    response.headers["Cache-Control"] = f"public, max-age={SEARCH_CACHE_SECONDS}"
+    return response
+
+
+@app.route("/api/health")
+def api_health():
+    """For Railway's health check: is the model loaded and can we reach the database?"""
+    db_ok = True
+    try:
+        with db_cursor() as cur:
+            cur.execute("SELECT 1")
+    except DatabaseUnavailable:
+        db_ok = False
+    body = {"status": "ok" if db_ok else "degraded", "db": db_ok, "model": "v2"}
+    return jsonify(body), 200 if db_ok else 503
 
 
 @app.route("/api/model")
 def api_model():
     """How the model did on companies it never saw. Read from model_v2.json; no database."""
     model = model_v2.MODEL
-    return jsonify(
+    response = jsonify(
         {
             "model": model["model"],
             "target": model["target"],
@@ -426,6 +547,8 @@ def api_model():
             "track_record": model["track_record"],
         }
     )
+    response.headers["Cache-Control"] = f"public, max-age={MODEL_CACHE_SECONDS}"
+    return response
 
 
 @app.route("/api/predict", methods=["POST"])
@@ -439,10 +562,9 @@ def api_predict():
     if error:
         return jsonify({"error": error}), 400
 
-    with psycopg2.connect(get_database_url()) as conn:
-        with conn.cursor(cursor_factory=RealDictCursor) as cur:
-            cur.execute(FEATURES_QUERY, (company_number,))
-            row = cur.fetchone()
+    with db_cursor() as cur:
+        cur.execute(FEATURES_QUERY, (company_number,))
+        row = cur.fetchone()
 
     if row is None:
         return jsonify({"error": f"No snapshot data for company {company_number}"}), 404
