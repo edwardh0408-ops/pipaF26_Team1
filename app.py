@@ -632,6 +632,7 @@ def score(row, settings):
         display_band = None
     elif override in ("never_filed", "limited_data"):
         display_band = None
+
     return {
         "company_number": row["company_number"],
         "company_name": row["company_name"],
@@ -705,6 +706,6 @@ def api_predict_batch():
             not_found.append(number)
     return jsonify({"results": results, "not_found": not_found, "settings": settings})
 
-
+  
 if __name__ == "__main__":
     app.run(debug=True)
