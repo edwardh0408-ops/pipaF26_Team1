@@ -224,17 +224,57 @@ def finances_text(row):
     return "; ".join(parts)
 
 
+def is_counterintuitive(key, effect, row):
+    """PRD-13c: True when a sign moves the chance the opposite way basic credit sense expects.
+
+    The model's numbers are unchanged; such signs are just shown separately as "may look surprising".
+    """
+    raising, lowering = effect > 0, effect < 0
+    if key == "finances":
+        x = dict(zip(model_v2.FEATURES, model_v2.build_features(row)))
+        if not x["has_financials"]:
+            return False
+        weak = x["negative_net_assets"] == 1 or 0 < x["current_ratio"] < 1
+        strong = row["net_assets"] is not None and float(row["net_assets"]) > 0 and not 0 < x["current_ratio"] < 1
+        return (lowering and weak) or (raising and strong)
+    if key == "strike_off":
+        return lowering and int(row["strike_off_warnings"]) > 0
+    if key == "accounts_recency":
+        days = row["days_since_last_accounts"]
+        never = int(row["accounts_filings"]) == 0 or days is None
+        overdue = never or float(days) > 640
+        return (lowering and overdue) or (raising and not never and float(days) <= 365)
+    if key == "accounts_lateness":
+        late = row["avg_days_late_accounts"]
+        if late is None:
+            return False
+        return (raising and float(late) <= 0) or (lowering and float(late) > 30)
+    return False
+
+
 def reasons(row, contributions):
-    """Signs that moved this company's chance up or down by at least 0.5 points."""
+    """Signs that moved this company's chance up or down by at least 0.5 points.
+
+    Signs that contradict basic credit sense go in "surprising" instead of the top lists (PRD-13c).
+    """
     signs = []
     for key, features in REASON_GROUPS.items():
         effect = 100 * sum(contributions[name] for name in features)
         if abs(effect) >= 0.5:
-            signs.append({"key": key, "text": reason_text(key, row), "effect_points": round(effect, 1)})
+            signs.append(
+                {
+                    "key": key,
+                    "text": reason_text(key, row),
+                    "effect_points": round(effect, 1),
+                    "counterintuitive": is_counterintuitive(key, effect, row),
+                }
+            )
     signs.sort(key=lambda s: abs(s["effect_points"]), reverse=True)
+    usual = [s for s in signs if not s["counterintuitive"]]
     return {
-        "raising": [s for s in signs if s["effect_points"] > 0][:4],
-        "lowering": [s for s in signs if s["effect_points"] < 0][:3],
+        "raising": [s for s in usual if s["effect_points"] > 0][:4],
+        "lowering": [s for s in usual if s["effect_points"] < 0][:3],
+        "surprising": [s for s in signs if s["counterintuitive"]],
     }
 
 
@@ -266,7 +306,8 @@ def read_settings(body):
     return settings, None
 
 
-def recommend_terms(probability, settings):
+def recommend_terms(probability, settings, strictest_allowed=0):
+    """Cheapest option; options before index strictest_allowed in TERMS are not recommended (PRD-13)."""
     order = settings["monthly_order_gbp"]
     yearly_profit = 12 * order * settings["gross_margin_pct"] / 100
     walkaway = settings["walkaway_pct"] / 100
@@ -274,11 +315,43 @@ def recommend_terms(probability, settings):
     for label, months_owed, walk_share in TERMS:
         cost = probability * months_owed * order + (1 - probability) * walk_share * walkaway * yearly_profit
         options.append({"option": label, "expected_cost_gbp": round(cost, 2)})
-    best = options[0]
-    for option in options[1:]:
+    best = options[strictest_allowed]
+    for option in options[strictest_allowed + 1 :]:
         if option["expected_cost_gbp"] < best["expected_cost_gbp"] - 1:
             best = option
     return best["option"], options
+
+
+STATUS_NAMES = {
+    "dissolved": "dissolved",
+    "liquidation": "in liquidation",
+    "administration": "in administration",
+    "receivership": "in receivership",
+    "insolvency-proceedings": "in insolvency proceedings",
+    "voluntary-arrangement": "in a voluntary arrangement",
+    "converted-closed": "converted or closed",
+}
+FIRST_ACCOUNTS_DUE_YEARS = 21 / 12  # first accounts are legally due 21 months after incorporation
+DEPOSIT_OR_STRICTER = 2  # index in TERMS of "Take a 50% deposit, 30 days on the rest"
+THIRTY_DAY_OR_STRICTER = 1  # index in TERMS of "Offer 30-day terms"
+
+
+def guardrail(row, confidence_info):
+    """PRD-13 business rules on top of the model. Never changes the probability.
+
+    Returns (override or None, strictest_allowed index into TERMS).
+    - not_trading: Companies House status is not active (the failure already happened).
+    - never_filed: no accounts ever filed and older than 21 months (accounts are overdue).
+    - limited_data: any other low-confidence score; never offer 60-day terms.
+    """
+    status = row["status_today"]
+    if status and status != "active":
+        return "not_trading", len(TERMS) - 1
+    if int(row["accounts_filings"]) == 0 and float(row["age_years"]) > FIRST_ACCOUNTS_DUE_YEARS:
+        return "never_filed", DEPOSIT_OR_STRICTER
+    if confidence_info["level"] == "low":
+        return "limited_data", THIRTY_DAY_OR_STRICTER
+    return None, 0
 
 
 def confidence(row):
@@ -370,7 +443,17 @@ def api_predict():
     row = sic_and_count(row)
     probability, contributions = model_v2.predict(model_v2.build_features(row))
     higher_risk = probability >= model_v2.MODEL["threshold_default"]
-    decision, options = recommend_terms(probability, settings)
+    confidence_info = confidence(row)
+    override, strictest_allowed = guardrail(row, confidence_info)
+    decision, options = recommend_terms(probability, settings, strictest_allowed)
+    band = model_v2.band(probability)
+    display_band = band
+    if override == "not_trading":
+        status_name = STATUS_NAMES.get(row["status_today"], str(row["status_today"]).replace("-", " "))
+        decision = f"Do not trade: company is {status_name}"
+        display_band = None
+    elif override in ("never_filed", "limited_data"):
+        display_band = None
     return jsonify(
         {
             "company_number": row["company_number"],
@@ -379,12 +462,14 @@ def api_predict():
             "incorporated": format_incorporated(row["incorporated"]),
             "as_of_date": format_incorporated(row["as_of_date"]),
             "probability": round(probability, 4),
-            "band": model_v2.band(probability),
+            "band": band,
+            "display_band": display_band,
+            "override": override,
             "prediction": "higher_risk" if higher_risk else "lower_risk",
             "decision": decision,
             "options": options,
             "settings": settings,
-            "confidence": confidence(row),
+            "confidence": confidence_info,
             "reasons": reasons(row, contributions),
             "average_probability": round(model_v2.AVERAGE_PROBABILITY, 4),
             "companies_house_url": f"https://find-and-update.company-information.service.gov.uk/company/{row['company_number']}/filing-history",

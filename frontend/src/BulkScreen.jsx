@@ -49,7 +49,11 @@ function optionCost(data, label) {
 }
 
 function summarise(rows) {
-  const ok = rows.filter((r) => r.status === "ok").map((r) => r.data);
+  // PRD-13: companies that have already failed are listed separately and left out of the money figures.
+  const found = rows.filter((r) => r.status === "ok").map((r) => r.data);
+  const ok = found.filter((d) => d.override !== "not_trading");
+  const failed = found.length - ok.length;
+  const noGrade = ok.filter((d) => d.override === "never_filed").length;
   let expected = 0;
   let variance = 0;
   let cost60 = 0;
@@ -66,6 +70,8 @@ function summarise(rows) {
   }
   return {
     n: ok.length,
+    failed,
+    noGrade,
     expected,
     badCase: expected + 1.2816 * Math.sqrt(variance),
     cost60,
@@ -140,7 +146,7 @@ export default function BulkScreen({ settings, onSelect }) {
     for (const r of rows) {
       if (r.status === "ok") {
         const d = r.data;
-        lines.push([d.company_number, d.company_name, d.band, Math.round(d.probability * 100), d.decision, formatStatus(d.status_today)].join("\t"));
+        lines.push([d.company_number, d.company_name, d.display_band === null ? "-" : d.display_band || d.band, Math.round(d.probability * 100), d.decision, formatStatus(d.status_today)].join("\t"));
       } else {
         lines.push([r.number, r.status === "not_found" ? "No data for this company" : "Could not check", "", "", "", ""].join("\t"));
       }
@@ -201,9 +207,15 @@ export default function BulkScreen({ settings, onSelect }) {
               : `RedFlag's terms cost about ${pounds(-difference)} more on this list.`}
           </div>
           <div>
-            {summary.n} companies screened:{" "}
+            {summary.n} trading companies screened:{" "}
             {COUNT_LABELS.map(([label, short]) => `${summary.counts[label]} ${short}`).join(", ")}.
+            {summary.noGrade > 0 ? ` ${summary.noGrade} never filed accounts (no grade).` : ""}
           </div>
+          {summary.failed > 0 ? (
+            <div className="error">
+              Already failed: do not trade ({summary.failed}). Left out of the figures above.
+            </div>
+          ) : null}
           <p className="muted small bulk-caveat">
             Estimates use RedFlag&apos;s chances, which come from a sample where failures are common. Treat them as an
             upper estimate and compare lists rather than reading them as exact.
@@ -235,10 +247,18 @@ export default function BulkScreen({ settings, onSelect }) {
                         </button>
                       </td>
                       <td>
-                        <span className={"bulk-badge band-" + r.data.band}>{r.data.band}</span>
+                        {r.data.display_band === null ? (
+                          <span className="bulk-badge band-none" title="No grade: see the company card">
+                            —
+                          </span>
+                        ) : (
+                          <span className={"bulk-badge band-" + (r.data.display_band || r.data.band)}>
+                            {r.data.display_band || r.data.band}
+                          </span>
+                        )}
                       </td>
                       <td>{Math.round(r.data.probability * 100)}%</td>
-                      <td>{r.data.decision}</td>
+                      <td className={r.data.override === "not_trading" ? "error" : undefined}>{r.data.decision}</td>
                       <td>{formatStatus(r.data.status_today)}</td>
                     </tr>
                   ) : (

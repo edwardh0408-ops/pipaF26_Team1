@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import logo from "./assets/logo.svg";
 import BulkScreen from "./BulkScreen";
+import Examples from "./Examples";
 import { formatDate, formatStatus, isCompanyNumber, normaliseNumber } from "./format";
 
 const SETTINGS_KEY = "redflag-settings";
@@ -141,12 +142,51 @@ const BANDS = {
   E: { label: "Very high risk", meaning: "Riskier than 80% of the companies RedFlag has studied." },
 };
 
-function RiskCard({ data }) {
-  const band = BANDS[data.band] || { label: "", meaning: "" };
-  const active = data.status_today === "active";
+function GuardrailBanner({ data }) {
+  // PRD-13: business rules shown at the top of the card. They never change the model's score.
   const confidence = data.confidence;
+  if (data.override === "not_trading") {
+    return (
+      <div className="alert alert-red" role="alert">
+        <strong>Do not trade.</strong> Companies House lists this company as{" "}
+        {formatStatus(data.status_today).toLowerCase()}. The failure has already happened, so there is nothing
+        left to predict.
+      </div>
+    );
+  }
+  if (data.override === "never_filed") {
+    return (
+      <div className="alert alert-red" role="alert">
+        <strong>Overdue: never filed accounts.</strong> This company was incorporated on{" "}
+        {formatDate(data.incorporated)} and has never filed accounts, which are legally due within 21 months. We
+        can&apos;t grade it, and we recommend a deposit or payment upfront at most.
+      </div>
+    );
+  }
+  if (confidence && confidence.level === "low") {
+    return (
+      <div className="alert alert-yellow" role="status">
+        <strong>Limited data:</strong> this score is based on very little information (
+        {confidence.reasons.join("; ").toLowerCase()}). We don&apos;t show a grade and won&apos;t recommend 60-day
+        terms. Ask for more information before offering credit.
+      </div>
+    );
+  }
+  return null;
+}
+
+function RiskCard({ data }) {
+  const shownBand = data.display_band === undefined ? data.band : data.display_band;
+  const band = BANDS[shownBand] || { label: "", meaning: "" };
+  const active = data.status_today === "active";
+  const notTrading = data.override === "not_trading";
+  const surprising = data.reasons.surprising || [];
   return (
     <article className="risk-card">
+      <p className="freshness">
+        Data as of {formatDate(data.as_of_date)} · refresh on our roadmap
+      </p>
+      <GuardrailBanner data={data} />
       <h3>{data.company_name}</h3>
       <p className="muted">
         {data.company_number} · Companies House status today:{" "}
@@ -158,20 +198,44 @@ function RiskCard({ data }) {
         · incorporated {formatDate(data.incorporated)}
         {active ? null : " This company is no longer trading normally."}
       </p>
-      <div className="score-row">
-        <div className={"band band-" + data.band}>{data.band}</div>
-        <div>
-          <div className="band-label">{band.label}</div>
-          <div>{Math.round(data.probability * 100)}% chance this company ends in insolvency or is struck off.</div>
-          <div className="muted band-meaning">{band.meaning}</div>
+      {notTrading ? (
+        <>
+          <p className="recommendation recommendation-stop">{data.decision}</p>
+          <p className="muted small">
+            For reference only: the model&apos;s score from the last records was{" "}
+            {Math.round(data.probability * 100)}%.
+          </p>
+        </>
+      ) : (
+        <div className="score-row">
+          {shownBand ? (
+            <>
+              <div className={"band band-" + shownBand}>{shownBand}</div>
+              <div>
+                <div className="band-label">{band.label}</div>
+                <div>
+                  {Math.round(data.probability * 100)}% chance this company ends in insolvency or is struck off.
+                </div>
+                <div className="muted band-meaning">{band.meaning}</div>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="band band-none">—</div>
+              <div>
+                <div className="band-label">
+                  {data.override === "never_filed" ? "Insufficient data" : "Limited data"}
+                </div>
+                <div className="muted band-meaning">
+                  The model&apos;s raw score is {Math.round(data.probability * 100)}%, but there is too little on
+                  record to trust a grade.
+                </div>
+              </div>
+            </>
+          )}
         </div>
-      </div>
-      {confidence && confidence.level === "low" ? (
-        <p className="confidence-low">
-          <strong>Low confidence:</strong> this score is based on very little information (
-          {confidence.reasons.join("; ").toLowerCase()}). Ask for more information before offering credit.
-        </p>
-      ) : null}
+      )}
+      {notTrading ? null : (
       <section className="reasons">
         <h4>Why this score</h4>
         <p className="muted small">
@@ -208,21 +272,50 @@ function RiskCard({ data }) {
             ) : null}
           </>
         )}
-        <p className="muted small">
-          Some signs work differently from what you might expect. In our data, companies that got a
-          strike-off warning and then caught up on filings usually kept trading, while the companies
-          that went insolvent were often older, on-time filers. If a reason looks wrong to you, tell
-          us.
-        </p>
+        {surprising.length > 0 ? (
+          <details className="surprising">
+            <summary>Other model patterns (may look surprising)</summary>
+            <ul>
+              {surprising.map((sign) => (
+                <li key={sign.key}>
+                  <span className={sign.effect_points > 0 ? "chip chip-up" : "chip chip-down"}>
+                    {sign.effect_points > 0 ? "+" : ""}
+                    {sign.effect_points} pts
+                  </span>{" "}
+                  {sign.text}
+                </li>
+              ))}
+            </ul>
+            <p className="muted small">
+              These signs work differently from what you might expect. In our data, companies that got a
+              strike-off warning and then caught up on filings usually kept trading, while the companies that
+              went insolvent were often older, on-time filers. If a reason looks wrong to you, tell us.
+            </p>
+          </details>
+        ) : null}
         <p>
           <a href={data.companies_house_url} target="_blank" rel="noopener noreferrer">
             Check the official record on Companies House ↗
           </a>
         </p>
       </section>
+      )}
+      {notTrading ? (
+        <p>
+          <a href={data.companies_house_url} target="_blank" rel="noopener noreferrer">
+            Check the official record on Companies House ↗
+          </a>
+        </p>
+      ) : (
       <section className="terms">
         <h4>Recommended terms</h4>
         <p className="recommendation">{data.decision}</p>
+        {data.override ? (
+          <p className="muted small">
+            Because there is so little on record, RedFlag won&apos;t recommend more lenient terms than this, even
+            where the table shows a lower expected cost.
+          </p>
+        ) : null}
         <table className="options">
           <thead>
             <tr>
@@ -247,6 +340,7 @@ function RiskCard({ data }) {
           stricter terms drive them away. Uses your numbers above.
         </p>
       </section>
+      )}
       <p className="muted card-footer">
         Based on Companies House records up to {formatDate(data.as_of_date)}. Percentages come from a sample where about a
         third of companies failed, so compare companies by band rather than reading the % as exact.
@@ -262,6 +356,7 @@ export default function App() {
   const [listOpen, setListOpen] = useState(false);
   const [searchMessage, setSearchMessage] = useState("");
   const [searchIsError, setSearchIsError] = useState(false);
+  const [noMatch, setNoMatch] = useState("");
   const [checkMessage, setCheckMessage] = useState("");
   const [checkIsError, setCheckIsError] = useState(false);
   const [card, setCard] = useState(null);
@@ -277,6 +372,7 @@ export default function App() {
   const predictRequest = useRef(0);
   const [modelInfo, setModelInfo] = useState(null);
   const errors = settingErrors(settings);
+  const coverage = modelInfo ? `${modelInfo.training_companies} UK hospitality businesses` : "a sample of UK hospitality businesses";
 
   useEffect(() => {
     fetch("/api/model")
@@ -327,6 +423,7 @@ export default function App() {
   function onQueryChange(value) {
     setQuery(value);
     setSearchIsError(false);
+    setNoMatch("");
     const q = value.trim();
     if (q.length < 2 || isCompanyNumber(q)) {
       // Too short, or a company number (checked on Enter): no live list.
@@ -372,7 +469,7 @@ export default function App() {
           setCheckIsError(true);
           setCheckMessage(
             result.status === 404
-              ? `We have no data for company ${companyNumber}.`
+              ? `We don't have company ${companyNumber} in our sample yet. RedFlag currently covers ${coverage}.`
               : "Something went wrong checking this company. Please try again.",
           );
           return;
@@ -422,14 +519,17 @@ export default function App() {
           return;
         }
         if (result.data.length === 0) {
+          // PRD-16: say honestly what we cover, then offer examples.
           setSearchIsError(false);
-          setSearchMessage("No companies found. Try part of the name, or the company number.");
+          setSearchMessage("");
+          setNoMatch(q);
           setResults([]);
           setListOpen(false);
           return;
         }
         setSearchIsError(false);
         setSearchMessage("");
+        setNoMatch("");
         setResults(result.data);
         setListOpen(true);
       })
@@ -454,6 +554,7 @@ export default function App() {
     setCheckMessage("");
     setCheckIsError(false);
 
+    setNoMatch("");
     if (isCompanyNumber(q)) {
       searchRequest.current += 1;
       setResults([]);
@@ -476,6 +577,7 @@ export default function App() {
 
   function chooseCompany(companyNumber) {
     searchRequest.current += 1;
+    setNoMatch("");
     setResults([]);
     setListOpen(false);
     setActiveIndex(-1);
@@ -510,8 +612,11 @@ export default function App() {
         <img src={logo} alt="RedFlag" width="32" height="32" />
         <h1>RedFlag</h1>
       </header>
-      <p className="tagline">Check a UK company before you give it credit.</p>
-      <h2>Check a customer</h2>
+      <p className="tagline">Check a UK restaurant, café, pub or takeaway before you give it credit.</p>
+      <h2>Check a UK restaurant, café, pub or takeaway</h2>
+      <p className="muted small coverage">
+        Currently covers {coverage} from our research sample. Live coverage of all UK companies is on our roadmap.
+      </p>
       <details className="settings">
         <summary>Your numbers (used for the recommended terms)</summary>
         {SETTING_FIELDS.map((field) => (
@@ -575,7 +680,15 @@ export default function App() {
         {searchMessage ? (
           <p className={searchIsError ? "message error" : "message"}>{searchMessage}</p>
         ) : null}
+        {noMatch ? (
+          <p className="message">
+            We don&apos;t have &ldquo;{noMatch}&rdquo; in our sample yet. RedFlag currently covers {coverage}.
+          </p>
+        ) : null}
       </div>
+      {!card ? (
+        <Examples onSelect={chooseCompany} title={noMatch ? "Try one of these:" : "Try an example:"} />
+      ) : null}
       {showList ? (
         <ul className="search-results" id="search-results" role="listbox" aria-label="Matching companies">
           {results.map((item, index) => (

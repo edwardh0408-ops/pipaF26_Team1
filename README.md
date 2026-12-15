@@ -108,6 +108,13 @@ Each setting is optional; a missing one uses its default. A value that is not a 
 - `options` lists all four options as `{"option", "expected_cost_gbp"}`, in the order above. `settings` echoes the settings used (defaults filled in).
 - Missing `company_number` → HTTP 400. Company not found, or no snapshot rows → HTTP 404.
 
+**Guardrails (PRD-13).** Business rules on top of the model. They never change `probability`, `band` or `prediction`.
+- `override: "not_trading"`: Companies House status today is not `active` (dissolved, liquidation, administration, …). `decision` becomes `Do not trade: company is …` and `display_band` is `null`. The list screener leaves these companies out of its money figures.
+- `override: "never_filed"`: no accounts ever filed and the company is older than 21 months (first accounts are legally due by then). `display_band` is `null` and the recommendation is at most "Take a 50% deposit, 30 days on the rest".
+- `override: "limited_data"`: any other low-confidence score. `display_band` is `null` and the recommendation is at most "Offer 30-day terms".
+- Otherwise `override` is `null` and `display_band` equals `band`.
+- `reasons.surprising` lists signs whose direction contradicts basic credit sense (e.g. negative net assets lowering risk, on-time filing raising it). Each sign has `counterintuitive: true` there and is left out of `raising` / `lowering`.
+
 **Risk card.** The page shows the result as a card: the company name and its Companies House status today (in red, with a warning, when it is not `active`), an A–E band badge with its label and meaning, the % chance of insolvency or strike-off, a Low confidence notice when `confidence.level` is `low`, a "Why this score" section with raising/lowering signs and a Companies House link, the recommended terms with each option's expected cost (the cheapest highlighted), and a footer with the data date. Bands compare a company with the others RedFlag has studied (A = safest fifth, E = riskiest fifth).
 
 ### `GET /api/model`
