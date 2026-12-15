@@ -165,7 +165,6 @@ export default function BulkScreen({ settings, onSelect }) {
 
   return (
     <section className="bulk">
-      <h2>Screen a customer list</h2>
       <label htmlFor="bulk-input">Paste company numbers, one per line or separated by commas (up to 50)</label>
       <textarea
         id="bulk-input"
