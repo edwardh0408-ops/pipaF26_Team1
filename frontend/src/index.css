@@ -2344,3 +2344,99 @@ h5 {
   }
 }
 
+
+/* ---------- PRD-17: grade mix chart + filters on Screen a list ---------- */
+.grade-mix {
+  margin: var(--space-5) 0;
+}
+.grade-mix-title {
+  font-size: 1rem;
+  margin: 0 0 var(--space-3);
+}
+.mix-bar {
+  display: flex;
+  gap: 2px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.mix-seg {
+  display: grid;
+  place-items: center;
+  min-width: 6px;
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.mix-seg.band-A, .mix-swatch.band-A { background: var(--band-a); }
+.mix-seg.band-B, .mix-swatch.band-B { background: var(--band-b); }
+.mix-seg.band-C, .mix-swatch.band-C { background: var(--band-c); }
+.mix-seg.band-D, .mix-swatch.band-D { background: var(--band-d); }
+.mix-seg.band-E, .mix-swatch.band-E { background: var(--band-e); }
+.mix-seg.band-none, .mix-swatch.band-none { background: var(--band-none); }
+.mix-seg.mix-failed, .mix-swatch.mix-failed {
+  background: repeating-linear-gradient(135deg, #3a3a3a 0 6px, #555 6px 9px);
+}
+.mix-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  list-style: none;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  color: var(--ink-2);
+  font-size: 0.85rem;
+}
+.mix-legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mix-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+}
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+.filter-chip {
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-2);
+  border-radius: 999px;
+  padding: 6px 14px;
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.filter-chip:hover {
+  border-color: var(--ink-2);
+}
+.filter-chip.active {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fff;
+}
+
+/* ---------- PRD-18: assumptions in plain English ---------- */
+.assumption-list {
+  margin: var(--space-3) 0 0;
+  padding-left: 1.1rem;
+  color: var(--ink-2);
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+.assumption-list li + li {
+  margin-top: 4px;
+}
+.drawer .assumptions {
+  margin: var(--space-4) 0;
+}
+@media print {
+  .mix-seg, .mix-swatch { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

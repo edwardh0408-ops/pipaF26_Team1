@@ -207,6 +207,13 @@ function Terms({ data }) {
           Expected cost = chance they fail × money they&apos;d owe you + chance they&apos;re fine × profit you&apos;d
           lose if stricter terms drive them away. Based on your numbers (change them under ⚙ Your numbers).
         </p>
+        {data.assumptions ? (
+          <ul className="assumption-list">
+            {data.assumptions.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        ) : null}
       </details>
     </section>
   );
