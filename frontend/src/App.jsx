@@ -1,118 +1,136 @@
-// PRD-11: app shell — nav bar on every page, routes, footer. Flask returns index.html for any
+// App shell: left sidebar on every page, routes, "Your numbers" drawer. Flask returns index.html for any
 // non-/api path, so these URLs also work on refresh in production.
+import { BookOpen, CircleHelp, LayoutDashboard, ListChecks, Menu, SlidersHorizontal } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Link, NavLink, Route, Routes } from "react-router-dom";
+import { Link, Navigate, NavLink, Route, Routes, useSearchParams } from "react-router-dom";
 import logo from "./assets/logo.svg";
-import CheckPage from "./CheckPage";
-import Home from "./Home";
+import CompanyPage from "./CompanyPage";
+import CustomersProvider from "./CustomersProvider";
+import Dashboard from "./Dashboard";
 import HowItWorks from "./HowItWorks";
 import ScreenPage from "./ScreenPage";
-import { SettingsProvider } from "./SettingsPanel";
+import { SettingsDrawer, SettingsProvider } from "./SettingsPanel";
+import { useSettings } from "./settings";
 
 const NAV = [
-  ["/check", "Check a company"],
-  ["/screen", "Screen a list"],
-  ["/how-it-works", "How it works"],
+  ["/", "Dashboard", LayoutDashboard],
+  ["/screen", "Screen a list", ListChecks],
+  ["/how-it-works", "How it works", BookOpen],
 ];
+const POUNDS = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 0 });
 
-function NavBar() {
+function Sidebar({ onOpenSettings }) {
   const [open, setOpen] = useState(false);
+  const { goodSettings } = useSettings();
   const close = () => setOpen(false);
 
   return (
-    <header className="nav">
-      <Link to="/" onClick={close} className="nav-brand">
-        <img src={logo} alt="" width="28" height="28" />
-        <span>RedFlag</span>
-      </Link>
-      <button
-        type="button"
-        className="nav-toggle"
-        aria-expanded={open ? "true" : "false"}
-        aria-controls="nav-links"
-        onClick={() => setOpen((o) => !o)}
-      >
-        Menu
-      </button>
-      <nav id="nav-links" className={open ? "nav-links nav-open" : "nav-links"} aria-label="Main">
-        {NAV.map(([to, label]) => (
-          <NavLink key={to} to={to} onClick={close} className={({ isActive }) => (isActive ? "nav-link active" : "nav-link")}>
-            {label}
+    <aside className={open ? "sidebar sidebar-open" : "sidebar"}>
+      <div className="sidebar-top">
+        <Link to="/" className="brand" onClick={close}>
+          <img src={logo} alt="" width="28" height="28" />
+          <span>RedFlag</span>
+        </Link>
+        <button
+          type="button"
+          className="menu-toggle"
+          aria-expanded={open ? "true" : "false"}
+          aria-controls="sidebar-nav"
+          onClick={() => setOpen((o) => !o)}
+        >
+          <Menu size={18} aria-hidden="true" />
+          <span className="visually-hidden">Menu</span>
+        </button>
+      </div>
+      <nav id="sidebar-nav" className="sidebar-nav" aria-label="Main">
+        {NAV.map(([to, label, Icon]) => (
+          <NavLink
+            key={to}
+            to={to}
+            end={to === "/"}
+            onClick={close}
+            className={({ isActive }) => (isActive ? "side-link active" : "side-link")}
+          >
+            <Icon size={18} aria-hidden="true" /> {label}
           </NavLink>
         ))}
-        <Link to="/check" onClick={close} className="button button-primary nav-cta">
-          Check a company →
-        </Link>
+        <button
+          type="button"
+          className="side-link side-settings"
+          onClick={() => {
+            close();
+            onOpenSettings();
+          }}
+        >
+          <SlidersHorizontal size={18} aria-hidden="true" />
+          <span>
+            Your numbers
+            <span className="side-sub">
+              £{POUNDS.format(goodSettings.monthly_order_gbp)}/mo · {goodSettings.gross_margin_pct}% margin
+            </span>
+          </span>
+        </button>
+        <p className="sidebar-foot">Data: Companies House. Decision support, not financial advice.</p>
       </nav>
-    </header>
+    </aside>
   );
 }
 
-function Footer() {
-  return (
-    <footer className="footer">
-      <p>
-        RedFlag · PPAI Team 1 (Kashish, Edward, Rania) ·{" "}
-        <a href="https://github.com/edwardh0408-ops/pipaF26_Team1" target="_blank" rel="noopener noreferrer">
-          App code
-        </a>{" "}
-        ·{" "}
-        <a
-          href="https://github.com/edwardh0408-ops/PIPAIF26_Team1_Model_v1"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Model code
-        </a>
-      </p>
-      <p className="muted small">
-        Data: Companies House (public records). Decision support, not financial advice.
-      </p>
-    </footer>
-  );
+function LegacyCheck() {
+  const [params] = useSearchParams();
+  const company = params.get("company");
+  return <Navigate to={company ? `/company/${encodeURIComponent(company)}` : "/"} replace />;
 }
 
 function NotFound() {
   useEffect(() => {
     document.title = "Page not found · RedFlag";
   }, []);
+
   return (
-    <>
-      <h1 className="page-title">Page not found</h1>
+    <div className="empty-state">
+      <div className="empty-state-icon">
+        <CircleHelp size={21} aria-hidden="true" />
+      </div>
       <p>
-        <Link to="/">Go to the home page</Link>
+        <strong>Page not found.</strong>
       </p>
-    </>
+      <Link to="/" className="button">
+        Go to the dashboard
+      </Link>
+    </div>
+  );
+}
+
+function Shell() {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  return (
+    <div className="shell">
+      <Sidebar onOpenSettings={() => setSettingsOpen(true)} />
+      <main className="main">
+        <div className="main-inner">
+          <Routes>
+            <Route path="/" element={<Dashboard />} />
+            <Route path="/company/:number" element={<CompanyPage />} />
+            <Route path="/screen" element={<ScreenPage />} />
+            <Route path="/how-it-works" element={<HowItWorks />} />
+            <Route path="/check" element={<LegacyCheck />} />
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+        </div>
+      </main>
+      <SettingsDrawer open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+    </div>
   );
 }
 
 export default function App() {
-  const [modelInfo, setModelInfo] = useState(null);
-
-  useEffect(() => {
-    fetch("/api/model")
-      .then((response) => (response.ok ? response.json() : null))
-      .then((data) => {
-        if (data && data.track_record) setModelInfo(data);
-      })
-      .catch(() => {
-        // Track record unavailable: sections that use it stay hidden.
-      });
-  }, []);
-
   return (
     <SettingsProvider>
-      <NavBar />
-      <main className="page">
-        <Routes>
-          <Route path="/" element={<Home modelInfo={modelInfo} />} />
-          <Route path="/check" element={<CheckPage modelInfo={modelInfo} />} />
-          <Route path="/screen" element={<ScreenPage />} />
-          <Route path="/how-it-works" element={<HowItWorks modelInfo={modelInfo} />} />
-          <Route path="*" element={<NotFound />} />
-        </Routes>
-      </main>
-      <Footer />
+      <CustomersProvider>
+        <Shell />
+      </CustomersProvider>
     </SettingsProvider>
   );
 }

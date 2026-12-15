@@ -22,19 +22,20 @@ export default function Examples({ onSelect, title = "Try an example:" }) {
 
   useEffect(() => {
     let cancelled = false;
+
     Promise.all(EXAMPLES.map(lookUp)).then((found) => {
       if (cancelled) return;
       const seen = new Set();
-      setCompanies(
-        found.filter((c) => c && !seen.has(c.company_number) && seen.add(c.company_number)),
-      );
+      setCompanies(found.filter((c) => c && !seen.has(c.company_number) && seen.add(c.company_number)));
     });
+
     return () => {
       cancelled = true;
     };
   }, []);
 
   if (companies.length === 0) return null;
+
   return (
     <div className="examples">
       <span className="muted small">{title}</span>
