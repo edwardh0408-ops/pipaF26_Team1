@@ -54,7 +54,7 @@ export default function ScreenPage() {
               </div>
             </li>
           </ol>
-          <div className="screen-guide-note">RedFlag currently checks up to 50 companies in one screening.</div>
+          <div className="screen-guide-note">RedFlag checks up to 200 companies at once. You can also upload a CSV.</div>
         </aside>
       </div>
     </>

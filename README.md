@@ -186,7 +186,7 @@ Returns `model`, `target`, `training_companies` and `track_record` from `model_v
 
 ### Screening a list
 
-Paste up to 50 company numbers under "Screen a customer list". The page calls `POST /api/predict` for each (at most 4 at a time) with your current settings. The summary uses only companies that were found. With p = a company's probability and V = its monthly order:
+On `/screen`, paste up to 200 company numbers, load the sample list, or upload a CSV with a `company_number` column and an optional `monthly_order_gbp` column (each customer then uses its own order size). The page sends one `POST /api/predict_batch` request with your current settings (PRD-17). It shows a bar of how the list splits by grade (plus no grade and already failed), filters for "Need attention" and "OK for credit terms", and downloads the results as CSV (with each customer's monthly order). The summary uses only companies that were found. With p = a company's probability and V = its monthly order:
 - Expected bad debt if everyone gets 60-day terms = Σ p × 2V.
 - Bad case (1 year in 10) = Σ p × 2V + 1.2816 × √(Σ p(1 − p)(2V)²), a normal approximation to the 90th percentile.
 - Expected cost with 60-day terms for everyone = Σ the expected cost of each company's "Offer 60-day terms" option.

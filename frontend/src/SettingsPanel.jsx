@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import {
   DEFAULT_SETTINGS,
   SETTING_FIELDS,
+  assumptionLines,
   SettingsContext,
   loadSettings,
   saveSettings,
@@ -14,8 +15,9 @@ import {
 const HELP = {
   monthly_order_gbp: "How much this kind of customer usually orders from you each month.",
   gross_margin_pct: "The profit you keep on each order. Used to work out what losing a customer costs you (over 12 months).",
-  walkaway_pct:
-    "If you ask a good customer to pay upfront, how likely are they to go elsewhere? We assume a third as many leave over 30-day terms, and two thirds as many over a 50% deposit.",
+  walkaway_pct: "If you ask a good customer to pay upfront, how likely are they to go elsewhere?",
+  walkaway_30day_share_pct: "Stricter terms push more customers away. 30-day terms are milder than upfront payment: the default is a third.",
+  walkaway_deposit_share_pct: "A 50% deposit is stricter than 30-day terms: the default is two thirds.",
 };
 
 export function SettingsProvider({ children }) {
@@ -99,6 +101,17 @@ export function SettingsDrawer({ open, onClose }) {
             ) : null}
           </div>
         ))}
+
+        {Object.keys(errors).length === 0 ? (
+          <details className="see-why assumptions">
+            <summary>What RedFlag assumes, in plain English</summary>
+            <ul className="assumption-list">
+              {assumptionLines(settings).map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
 
         {Object.keys(errors).length > 0 ? (
           <p className="muted small">Until this is fixed, RedFlag keeps using your last valid numbers.</p>

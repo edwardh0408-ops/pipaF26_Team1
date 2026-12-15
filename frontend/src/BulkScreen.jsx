@@ -1,15 +1,20 @@
-import { Download, FileDown, Plus } from "lucide-react";
-import { useState } from "react";
+import { Download, FileDown, Plus, Upload } from "lucide-react";
+import { useRef, useState } from "react";
 import { useCustomers } from "./customers";
 import GradeBadge from "./GradeBadge";
 import { formatStatus, isCompanyNumber, normaliseNumber } from "./format";
 
-const MAX_COMPANIES = 50;
+const MAX_COMPANIES = 200; // PRD-17: one /api/predict_batch request
 const SAMPLE_LIST = [
   "12033759", "10195922", "SC507869", "11199560", "NI656894",
   "NI667102", "SC649769", "12325682", "11837902", "11562953",
 ];
-const PARALLEL = 4;
+const GRADES = ["A", "B", "C", "D", "E"];
+const FILTERS = [
+  ["all", "All"],
+  ["attention", "Need attention"],
+  ["ok", "OK for credit terms"],
+];
 const SIXTY_DAY = "Offer 60-day terms";
 const COUNT_LABELS = [
   ["Ask for payment upfront", "upfront"],
@@ -88,19 +93,91 @@ function summarise(rows) {
   };
 }
 
-async function checkOne(number, settings) {
-  try {
-    const response = await fetch("/api/predict", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ company_number: number, settings }),
-    });
-    if (response.status === 404) return { number, status: "not_found" };
-    if (!response.ok) return { number, status: "error" };
-    return { number, status: "ok", data: await response.json() };
-  } catch {
-    return { number, status: "error" };
+/** PRD-17: read a CSV with a company_number column (or numbers in the first column)
+ * and an optional monthly_order_gbp column. Returns { text, orders }. */
+function parseCsv(content) {
+  const lines = content.split(/\r?\n/).filter((line) => line.trim() !== "");
+  if (lines.length === 0) return { text: "", orders: {} };
+  const split = (line) => line.split(",").map((cell) => cell.trim().replace(/^"|"$/g, ""));
+  const header = split(lines[0]).map((h) => h.toLowerCase());
+  const hasHeader = !isCompanyNumber(header[0] || "");
+  let numberCol = hasHeader ? header.findIndex((h) => h.includes("company") && h.includes("number")) : 0;
+  if (numberCol < 0) numberCol = 0;
+  const orderCol = hasHeader ? header.findIndex((h) => h.includes("monthly") || h.includes("order")) : -1;
+  const numbers = [];
+  const orders = {};
+  for (const line of hasHeader ? lines.slice(1) : lines) {
+    const cells = split(line);
+    const raw = cells[numberCol] || "";
+    if (!raw) continue;
+    numbers.push(raw);
+    const order = orderCol >= 0 ? Number(String(cells[orderCol] || "").replace(/[£,\s]/g, "")) : NaN;
+    if (isCompanyNumber(raw) && Number.isFinite(order) && order >= 100 && order <= 1000000) {
+      orders[normaliseNumber(raw)] = order;
+    }
   }
+  return { text: numbers.join("\n"), orders };
+}
+
+async function checkBatch(numbers, settings, orders) {
+  const companies = numbers.map((n) => (orders[n] ? { company_number: n, monthly_order_gbp: orders[n] } : n));
+  const response = await fetch("/api/predict_batch", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ companies, settings }),
+  });
+  if (!response.ok) throw new Error("batch failed");
+  const body = await response.json();
+  const byNumber = Object.fromEntries(body.results.map((d) => [d.company_number, d]));
+  return numbers.map((number) =>
+    byNumber[number] ? { number, status: "ok", data: byNumber[number] } : { number, status: "not_found" },
+  );
+}
+
+function needsAttention(d) {
+  return d.override === "not_trading" || d.override === "never_filed" || d.decision === "Ask for payment upfront";
+}
+
+/** PRD-17: how the list splits by grade, as one stacked bar with a labelled legend. */
+function GradeMix({ rows }) {
+  const found = rows.filter((r) => r.status === "ok").map((r) => r.data);
+  if (found.length === 0) return null;
+  const groups = [
+    ...GRADES.map((g) => ({ key: g, label: `Grade ${g}`, cls: `band-${g}`, n: found.filter((d) => d.display_band === g).length })),
+    {
+      key: "none",
+      label: "No grade (too little data)",
+      cls: "band-none",
+      n: found.filter((d) => d.display_band === null && d.override !== "not_trading").length,
+    },
+    { key: "failed", label: "Already failed", cls: "mix-failed", n: found.filter((d) => d.override === "not_trading").length },
+  ].filter((g) => g.n > 0);
+
+  return (
+    <section className="card grade-mix">
+      <h2 className="grade-mix-title">How your list splits</h2>
+      <div className="mix-bar" role="img" aria-label={groups.map((g) => `${g.label}: ${g.n}`).join(", ")}>
+        {groups.map((g) => (
+          <div
+            key={g.key}
+            className={`mix-seg ${g.cls}`}
+            style={{ flexGrow: g.n }}
+            title={`${g.label}: ${g.n} of ${found.length}`}
+          >
+            {g.n / found.length >= 0.08 ? (g.key.length === 1 ? g.key : g.n) : ""}
+          </div>
+        ))}
+      </div>
+      <ul className="mix-legend">
+        {groups.map((g) => (
+          <li key={g.key}>
+            <span className={`mix-swatch ${g.cls}`} aria-hidden="true" />
+            {g.label} <strong>{g.n}</strong>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
 }
 
 export default function BulkScreen({ settings, onSelect }) {
@@ -112,8 +189,11 @@ export default function BulkScreen({ settings, onSelect }) {
   const [error, setError] = useState("");
   const [rows, setRows] = useState([]);
   const [added, setAdded] = useState(false);
+  const [orders, setOrders] = useState({});
+  const [filter, setFilter] = useState("all");
+  const fileInput = useRef(null);
 
-  async function screen(listText = text) {
+  async function screen(listText = text, orderSizes = orders) {
     const { valid, invalid } = parseList(listText);
     const newNotices = [];
 
@@ -133,21 +213,18 @@ export default function BulkScreen({ settings, onSelect }) {
     setAdded(false);
     setRunning(true);
 
-    const results = new Array(numbers.length);
-    let next = 0;
-    let done = 0;
-    setProgress(`Checked 0 of ${numbers.length}…`);
+    setFilter("all");
+    setProgress(`Checking ${numbers.length} ${numbers.length === 1 ? "company" : "companies"}…`);
 
-    async function worker() {
-      while (next < numbers.length) {
-        const index = next++;
-        results[index] = await checkOne(numbers[index], settings);
-        done += 1;
-        setProgress(`Checked ${done} of ${numbers.length}…`);
-      }
+    let results;
+    try {
+      results = await checkBatch(numbers, settings, orderSizes);
+    } catch {
+      setError("Couldn't check the list right now. Please try again in a moment.");
+      setProgress("");
+      setRunning(false);
+      return;
     }
-
-    await Promise.all(Array.from({ length: Math.min(PARALLEL, numbers.length) }, worker));
 
     const rank = (d) => (d.override === "not_trading" ? 0 : 1);
     const ok = results
@@ -162,25 +239,40 @@ export default function BulkScreen({ settings, onSelect }) {
   function trySample() {
     const sample = SAMPLE_LIST.join("\n");
     setText(sample);
-    screen(sample);
+    setOrders({});
+    screen(sample, {});
+  }
+
+  function uploadCsv(event) {
+    const file = event.target.files && event.target.files[0];
+    event.target.value = "";
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const parsed = parseCsv(String(reader.result || ""));
+      setText(parsed.text);
+      setOrders(parsed.orders);
+      screen(parsed.text, parsed.orders);
+    };
+    reader.readAsText(file);
   }
 
   function downloadCsv() {
     const quote = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const lines = [["company_number", "company_name", "grade", "chance_pct", "recommended_terms", "status"].join(",")];
+    const lines = [["company_number", "company_name", "grade", "chance_pct", "recommended_terms", "monthly_order_gbp", "status"].join(",")];
 
     for (const r of rows) {
       if (r.status === "ok") {
         const d = r.data;
         const grade = d.display_band === null ? "" : d.display_band || d.band;
         lines.push(
-          [d.company_number, d.company_name, grade, Math.round(d.probability * 100), d.decision, formatStatus(d.status_today)]
+          [d.company_number, d.company_name, grade, Math.round(d.probability * 100), d.decision, d.settings.monthly_order_gbp, formatStatus(d.status_today)]
             .map(quote)
             .join(","),
         );
       } else {
         lines.push(
-          [r.number, r.status === "not_found" ? "Not covered yet" : "Could not check", "", "", "", ""]
+          [r.number, r.status === "not_found" ? "Not covered yet" : "Could not check", "", "", "", "", ""]
             .map(quote)
             .join(","),
         );
@@ -204,17 +296,26 @@ export default function BulkScreen({ settings, onSelect }) {
   const summary = rows.length > 0 ? summarise(rows) : null;
   const saving = summary ? summary.cost60 - summary.costRedFlag : 0;
   const found = rows.filter((r) => r.status === "ok").length;
+  const hasOrders = Object.keys(orders).length > 0;
+  const visible = rows.filter((r) => {
+    if (filter === "all") return true;
+    if (r.status !== "ok") return false;
+    return filter === "attention" ? needsAttention(r.data) : !needsAttention(r.data);
+  });
 
   return (
     <>
       <section className="card bulk-input-card no-print">
-        <label htmlFor="bulk-input">Company numbers, one per line or separated by commas (up to 50)</label>
+        <label htmlFor="bulk-input">Company numbers, one per line or separated by commas (up to 200)</label>
         <textarea
           id="bulk-input"
           rows="5"
           placeholder={"10195922\nSC507869\n11199560"}
           value={text}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => {
+            setText(event.target.value);
+            if (Object.keys(orders).length > 0) setOrders({});
+          }}
         />
         <div className="button-row">
           <button type="button" className="button button-primary" onClick={() => screen()} disabled={running}>
@@ -223,7 +324,15 @@ export default function BulkScreen({ settings, onSelect }) {
           <button type="button" className="button" onClick={trySample} disabled={running}>
             Try a sample list
           </button>
+          <button type="button" className="button" onClick={() => fileInput.current?.click()} disabled={running}>
+            <Upload size={16} aria-hidden="true" /> Upload CSV
+          </button>
+          <input ref={fileInput} type="file" accept=".csv,text/csv" hidden onChange={uploadCsv} />
         </div>
+        <p className="muted small">
+          CSV: a <code>company_number</code> column, and optionally <code>monthly_order_gbp</code> so each customer
+          uses its own order size.
+        </p>
         <div aria-live="polite">
           {progress ? <p className="message muted">{progress}</p> : null}
           {notices.map((notice) => (
@@ -261,6 +370,8 @@ export default function BulkScreen({ settings, onSelect }) {
         </section>
       ) : null}
 
+      {rows.length > 0 ? <GradeMix rows={rows} /> : null}
+
       {rows.length > 0 ? (
         <section className="section">
           <div className="section-head no-print">
@@ -279,6 +390,19 @@ export default function BulkScreen({ settings, onSelect }) {
               </button>
             </div>
           </div>
+          <div className="filter-row no-print" role="group" aria-label="Show">
+            {FILTERS.map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className={filter === key ? "filter-chip active" : "filter-chip"}
+                aria-pressed={filter === key}
+                onClick={() => setFilter(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <div className="table-card">
             <table className="data-table">
               <thead>
@@ -286,12 +410,13 @@ export default function BulkScreen({ settings, onSelect }) {
                   <th>Grade</th>
                   <th>Company</th>
                   <th className="num">Chance</th>
+                  {hasOrders ? <th className="num hide-sm">Monthly order</th> : null}
                   <th>Recommended terms</th>
                   <th className="hide-sm">Status</th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) =>
+                {visible.map((r) =>
                   r.status === "ok" ? (
                     <tr
                       key={r.number}
@@ -308,6 +433,9 @@ export default function BulkScreen({ settings, onSelect }) {
                       <td className="num">
                         {r.data.override === "not_trading" ? "—" : `${Math.round(r.data.probability * 100)}%`}
                       </td>
+                      {hasOrders ? (
+                        <td className="num hide-sm">{pounds(r.data.settings.monthly_order_gbp)}</td>
+                      ) : null}
                       <td className={r.data.override === "not_trading" ? "text-bad strong" : undefined}>{r.data.decision}</td>
                       <td className="hide-sm">
                         <span className={r.data.status_today === "active" ? "pill pill-good" : "pill pill-bad"}>
@@ -321,7 +449,7 @@ export default function BulkScreen({ settings, onSelect }) {
                         <GradeBadge grade={null} />
                       </td>
                       <td>{r.number}</td>
-                      <td colSpan="3" className="muted">
+                      <td colSpan={hasOrders ? 4 : 3} className="muted">
                         {r.status === "not_found" ? "Not covered yet" : "Could not check"}
                       </td>
                     </tr>
