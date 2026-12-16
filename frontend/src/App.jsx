@@ -156,7 +156,7 @@ function Shell() {
         <div className="main-panel">
           <header className="app-topbar">
             <span className="topbar-title">{pageTitle(pathname)}</span>
-            <span className="topbar-note">Companies House data · 228 UK hospitality businesses</span>
+            <span className="topbar-note">Companies House data · 8,777 UK hospitality businesses</span>
           </header>
 
           <div className="main-inner">

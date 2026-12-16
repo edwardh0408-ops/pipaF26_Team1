@@ -1,4 +1,12 @@
-"""Create the company schema in Postgres and load sample_raw.json plus sample_companies.csv.
+"""Create the company schema in Postgres and load company data.
+
+Default: sample_raw.json plus sample_companies.csv.
+A zip argument (the 10k extract) loads cache/*.json and training_panel.csv instead:
+
+    python load_companies.py redflag-10k-data.zip
+
+Repeating this drops the company tables and reloads them. Run load_accounts.py
+afterwards for company_accounts.
 
 Repeating values are stored in the bridge and child tables: SIC codes, previous
 names, persons entitled to a charge, resolution subcategories, filing attributes,
@@ -7,7 +15,10 @@ availability columns.
 """
 
 import csv
+import io
 import json
+import sys
+import zipfile
 from decimal import Decimal
 from pathlib import Path
 
@@ -28,6 +39,7 @@ TABLES = [
     "share_capital",
     "associated_filing_attribute",
     "associated_filing",
+    "resolution_attribute",
     "resolution_subcategory",
     "filing_resolution",
     "filing_attribute",
@@ -121,6 +133,7 @@ def subcategories(value):
 
 
 def insert_rows(cur, table, columns, rows):
+    print(f"loading {table} ({len(rows)} rows)", flush=True)
     if not rows:
         return
     column_sql = ", ".join(columns)
@@ -128,7 +141,7 @@ def insert_rows(cur, table, columns, rows):
         cur,
         f"INSERT INTO {table} ({column_sql}) VALUES %s",
         rows,
-        page_size=500,
+        page_size=1000,
     )
 
 
@@ -186,6 +199,7 @@ def appointment_row(company_number, officer):
         last_segment(officer["links"]["self"]),
         company_number,
         officer_id(officer),
+        officer["name"],
         officer["person_number"],
         officer["officer_role"],
         officer["appointed_on"],
@@ -224,6 +238,7 @@ def build_rows(companies, snapshots):
     filing_rows = []
     filing_attribute_rows = []
     resolution_rows = []
+    resolution_attribute_rows = []
     subcategory_rows = []
     associated_rows = []
     associated_attribute_rows = []
@@ -236,6 +251,8 @@ def build_rows(companies, snapshots):
     resolution_id = 0
     associated_id = 0
     charge_tx_id = 0
+    capital_id = 0
+    seen_entitled = set()
 
     for record in companies:
         profile = record["profile"]
@@ -256,11 +273,14 @@ def build_rows(companies, snapshots):
             )
 
         for officer in record.get("officers") or []:
+            # The model skips an officer with no appointment date. The column is NOT NULL.
+            if not officer.get("appointed_on"):
+                continue
             person_key = officer_id(officer)
             name = officer["name"]
-            if person_key in people and people[person_key] != name:
-                raise ValueError(f"{person_key} has both {people[person_key]!r} and {name!r}")
-            people[person_key] = name
+            # One officer id can be spelled differently across companies. Keep the
+            # first name on person; each appointment stores the name it was filed with.
+            people.setdefault(person_key, name)
             appointment_rows.append(appointment_row(company_number, officer))
 
         for filing in record.get("filing_history") or []:
@@ -271,26 +291,39 @@ def build_rows(companies, snapshots):
                     company_number,
                     filing.get("barcode"),
                     filing["type"],
-                    filing["category"],
+                    filing.get("category") or filing.get("type") or "unknown",
                     filing.get("subcategory"),
-                    filing["description"],
+                    filing.get("description") or filing.get("type") or "unknown",
                     filing["date"],
                     filing.get("action_date"),
-                    filing["pages"],
+                    filing.get("pages") or 0,
                     bool(filing.get("paper_filed", False)),
                 )
             )
-            for name, value in scalar_attributes(
-                filing.get("description_values") or {}, transaction_id
-            ):
+            description_values = dict(filing.get("description_values") or {})
+            capital_lines = description_values.pop("capital", None)
+            if isinstance(capital_lines, list):
+                for line_number, line in enumerate(capital_lines, start=1):
+                    capital_id += 1
+                    capital_rows.append(
+                        (
+                            capital_id,
+                            None,
+                            transaction_id,
+                            line_number,
+                            line["currency"],
+                            amount(line["figure"]),
+                        )
+                    )
+            elif capital_lines is not None:
+                raise ValueError(f"Unexpected capital on {transaction_id}: {capital_lines!r}")
+            for name, value in scalar_attributes(description_values, transaction_id):
                 filing_attribute_rows.append((transaction_id, name, value))
 
             for resolution in filing.get("resolutions") or []:
                 resolution_id += 1
                 details = resolution.get("description_values") or {}
                 extra = set(details) - {"case_start_date", "resolution_date"}
-                if extra:
-                    raise ValueError(f"Unexpected resolution values on {transaction_id}: {sorted(extra)}")
                 resolution_rows.append(
                     (
                         resolution_id,
@@ -305,6 +338,11 @@ def build_rows(companies, snapshots):
                 )
                 for subcategory in subcategories(resolution.get("subcategory")):
                     subcategory_rows.append((resolution_id, subcategory))
+                for name in sorted(extra):
+                    value = details[name]
+                    if isinstance(value, (dict, list)):
+                        raise ValueError(f"Unexpected resolution value {name} on {transaction_id}: {value!r}")
+                    resolution_attribute_rows.append((resolution_id, name, str(value)))
 
             for associated in filing.get("associated_filings") or []:
                 associated_id += 1
@@ -313,7 +351,7 @@ def build_rows(companies, snapshots):
                         associated_id,
                         transaction_id,
                         associated["type"],
-                        associated["category"],
+                        associated.get("category") or associated.get("type") or "unknown",
                         associated["description"],
                         associated["date"],
                         associated.get("action_date"),
@@ -322,9 +360,12 @@ def build_rows(companies, snapshots):
                 for name, value in (associated.get("description_values") or {}).items():
                     if name == "capital":
                         for line_number, line in enumerate(value, start=1):
+                            capital_id += 1
                             capital_rows.append(
                                 (
+                                    capital_id,
                                     associated_id,
+                                    None,
                                     line_number,
                                     line["currency"],
                                     amount(line["figure"]),
@@ -340,11 +381,13 @@ def build_rows(companies, snapshots):
         for charge in record.get("charges") or []:
             particulars = charge["particulars"]
             classification = charge["classification"]
+            # Older charges often have no charge_code. The column is unique and required.
+            charge_code = charge.get("charge_code") or f"{company_number}-{charge['charge_number']}"
             charge_rows.append(
                 (
                     company_number,
                     charge["charge_number"],
-                    charge["charge_code"],
+                    charge_code,
                     charge["status"],
                     classification["type"],
                     classification["description"],
@@ -358,9 +401,11 @@ def build_rows(companies, snapshots):
                 )
             )
             for person in charge.get("persons_entitled") or []:
-                entitled_rows.append(
-                    (company_number, charge["charge_number"], person["name"])
-                )
+                entitled_key = (company_number, charge["charge_number"], person["name"])
+                if entitled_key in seen_entitled:
+                    continue
+                seen_entitled.add(entitled_key)
+                entitled_rows.append(entitled_key)
             for transaction in charge.get("transactions") or []:
                 charge_tx_id += 1
                 filing_link = (transaction.get("links") or {}).get("filing")
@@ -370,10 +415,16 @@ def build_rows(companies, snapshots):
                         company_number,
                         charge["charge_number"],
                         transaction["delivered_on"],
-                        transaction["filing_type"],
+                        transaction.get("filing_type") or "unknown",
                         last_segment(filing_link) if filing_link else None,
                     )
                 )
+
+    known_filings = {row[0] for row in filing_rows}
+    charge_tx_rows = [
+        row if row[5] is None or row[5] in known_filings else (*row[:5], None)
+        for row in charge_tx_rows
+    ]
 
     for row in snapshots:
         company_number = row["company_number"]
@@ -394,9 +445,10 @@ def build_rows(companies, snapshots):
                 as_int(row["charges_created"]),
                 as_int(row["charges_outstanding"]),
                 as_int(row["filings_total"]),
-                row["outcome"],
-                row["outcome_date"],
+                row.get("outcome"),
+                row.get("outcome_date"),
                 as_bool_flag(row["failed_within_12m"]),
+                row.get("final_outcome") or None,
             )
         )
 
@@ -409,6 +461,7 @@ def build_rows(companies, snapshots):
         "filing": filing_rows,
         "filing_attribute": filing_attribute_rows,
         "filing_resolution": resolution_rows,
+        "resolution_attribute": resolution_attribute_rows,
         "resolution_subcategory": subcategory_rows,
         "associated_filing": associated_rows,
         "associated_filing_attribute": associated_attribute_rows,
@@ -420,16 +473,61 @@ def build_rows(companies, snapshots):
     }
 
 
-def main():
+def snapshot_from_panel(row):
+    """training_panel.csv uses final_outcome and has no outcome_date."""
+    return {
+        "company_number": row["company_number"],
+        "as_of_date": row["as_of_date"],
+        "age_years": row["age_years"],
+        "accounts_filings": row["accounts_filings"],
+        "avg_days_late_accounts": row["avg_days_late_accounts"],
+        "max_days_late_accounts": row["max_days_late_accounts"],
+        "days_since_last_accounts": row["days_since_last_accounts"],
+        "directors_active": row["directors_active"],
+        "director_resignations_12m": row["director_resignations_12m"],
+        "director_appointments_12m": row["director_appointments_12m"],
+        "address_changes": row["address_changes"],
+        "strike_off_warnings": row["strike_off_warnings"],
+        "charges_created": row["charges_created"],
+        "charges_outstanding": row["charges_outstanding"],
+        "filings_total": row["filings_total"],
+        "outcome": row.get("outcome"),
+        "outcome_date": row.get("outcome_date"),
+        "failed_within_12m": row["failed_within_12m"],
+        "final_outcome": row.get("final_outcome") or None,
+    }
+
+
+def read_inputs(path=None):
+    """Return (company records, snapshot rows) from the sample files or a zip."""
+    if path is not None and Path(path).suffix == ".zip":
+        with zipfile.ZipFile(path) as archive:
+            companies = [
+                json.loads(archive.read(name))
+                for name in archive.namelist()
+                if name.startswith("cache/") and name.endswith(".json")
+            ]
+            panel = csv.DictReader(io.StringIO(archive.read("training_panel.csv").decode()))
+            snapshots = [snapshot_from_panel(row) for row in panel]
+        return companies, snapshots
+
     companies = json.loads(JSON_PATH.read_text())
     with CSV_PATH.open(newline="") as handle:
-        snapshots = list(csv.DictReader(handle))
+        snapshots = [snapshot_from_panel(row) for row in csv.DictReader(handle)]
+    return companies, snapshots
+
+
+def main():
+    source = Path(sys.argv[1]) if len(sys.argv) > 1 else None
+    companies, snapshots = read_inputs(source)
+    print(f"read {len(companies)} companies and {len(snapshots)} snapshots", flush=True)
     rows = build_rows(companies, snapshots)
 
     connection = psycopg2.connect(database_url())
     try:
         with connection:
             with connection.cursor() as cur:
+                cur.execute("SET statement_timeout = 0")
                 for table in TABLES:
                     cur.execute(f"DROP TABLE IF EXISTS {table} CASCADE")
                 for statement in sql_statements(SCHEMA_PATH.read_text()):
@@ -491,6 +589,7 @@ def main():
                         "appointment_id",
                         "company_number",
                         "officer_id",
+                        "officer_name",
                         "person_number",
                         "officer_role",
                         "appointed_on",
@@ -558,6 +657,12 @@ def main():
                 )
                 insert_rows(
                     cur,
+                    "resolution_attribute",
+                    ["resolution_id", "attribute_name", "attribute_value"],
+                    rows["resolution_attribute"],
+                )
+                insert_rows(
+                    cur,
                     "associated_filing",
                     [
                         "associated_filing_id",
@@ -579,7 +684,7 @@ def main():
                 insert_rows(
                     cur,
                     "share_capital",
-                    ["associated_filing_id", "line_number", "currency", "amount"],
+                    ["share_capital_id", "associated_filing_id", "transaction_id", "line_number", "currency", "amount"],
                     rows["share_capital"],
                 )
                 insert_rows(
@@ -643,6 +748,7 @@ def main():
                         "outcome",
                         "outcome_date",
                         "failed_within_12m",
+                        "final_outcome",
                     ],
                     rows["company_snapshot"],
                 )

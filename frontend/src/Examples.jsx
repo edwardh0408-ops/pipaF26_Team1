@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { formatStatus } from "./format";
 
-const EXAMPLES = ["12033759", "toppolis", "SC507869", "11199560"];
+const EXAMPLES = ["04390457", "04204789", "SC507869", "04412972"];
 
 async function lookUp(query) {
   try {

@@ -132,7 +132,7 @@ export default function HowItWorks() {
               <UtensilsCrossed size={16} />
             </span>
             <div>
-              <strong>228 businesses</strong>
+              <strong>8,777 businesses</strong>
               <span className="muted">Restaurants, cafés, pubs and takeaways</span>
             </div>
           </div>
@@ -141,7 +141,7 @@ export default function HowItWorks() {
               <CalendarClock size={16} />
             </span>
             <div>
-              <strong>Up to November 2025</strong>
+              <strong>Up to June 2025</strong>
               <span className="muted">Live coverage of every UK company is next</span>
             </div>
           </div>

@@ -12,6 +12,7 @@ from pathlib import Path
 
 import psycopg2
 from dotenv import load_dotenv
+from psycopg2.extras import execute_values
 
 from app import get_database_url
 
@@ -20,7 +21,7 @@ COLUMNS = ["company_number", "transaction_id", "filed_on", "made_up_date", "net_
            "employees", "prior_net_assets"]
 UPSERT = f"""
 INSERT INTO company_accounts ({", ".join(COLUMNS)})
-VALUES ({", ".join(["%s"] * len(COLUMNS))})
+VALUES %s
 ON CONFLICT (transaction_id) DO UPDATE SET
 {", ".join(f"{c} = EXCLUDED.{c}" for c in COLUMNS if c != "transaction_id")}
 """
@@ -38,8 +39,7 @@ def main():
             cur.execute("SELECT company_number FROM company")
             known = {r[0] for r in cur.fetchall()}
             keep = [r for r in rows if r[0] in known]
-            for r in keep:
-                cur.execute(UPSERT, r)
+            execute_values(cur, UPSERT, keep, page_size=1000)
             cur.execute("SELECT COUNT(*), COUNT(DISTINCT company_number) FROM company_accounts")
             total, companies = cur.fetchone()
     print(f"read {len(rows)} rows; upserted {len(keep)}; skipped {len(rows) - len(keep)} "

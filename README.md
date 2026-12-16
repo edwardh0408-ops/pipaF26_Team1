@@ -6,7 +6,7 @@
 
 RedFlag helps a supplier decide whether to offer a UK restaurant or café credit terms. You search for a company by name or number and check it in one click. The backend runs model v2 on that company’s latest public-record snapshot, estimates the chance it ends in insolvency or compulsory strike-off, and turns that into a decision: **offer 60-day payment terms** or **ask for payment upfront**.
 
-**Model.** `model_v2.json` is the fitted v2 gradient-boosted trees (XGBoost, 500 trees of depth 3) exported by `train_v2.py` in the model repo. `model_v2.py` turns a company's latest snapshot into the 33 model features (24 filing-behaviour signals + 9 figures from the filed accounts) and walks the trees from JSON (the app needs no XGBoost). It returns the chance the company ends in insolvency or compulsory strike-off, plus how much each feature moved that chance. There is no fitting or evaluation code in this repo. To update the model, run `python train_v2.py` in the model repo and copy `outputs/v2_model.json` here unchanged.
+**Model.** `model_v2.json` is the fitted v2 gradient-boosted trees (XGBoost, 500 trees of depth 3) exported by `train_v2.py` in the model repo. `model_v2.py` turns a company's latest snapshot into the 45 model features and walks the trees from JSON (the app needs no XGBoost). The 45 features are 24 filing-behaviour signals, 9 figures from accounts filed on or before the snapshot date, and 12 point-in-time signals: how filing lateness, strike-off warnings, directors and filing counts changed since the previous snapshot, changes between the last two accounts filings, insolvency or dissolution filings already on record, directors who also served at a company with one of those filings, and the SIC failure rate stored in the model file. It returns the chance the company ends in insolvency or compulsory strike-off, plus how much each feature moved that chance. There is no fitting or evaluation code in this repo. To update the model, run `python train_v2.py` in the model repo and copy `outputs/v2_model.json` here unchanged as `model_v2.json`. Do not edit that file by hand.
 
 The model is trained in a separate repository: https://github.com/edwardh0408-ops/PIPAIF26_Team1_Model_v1.
 
@@ -121,7 +121,7 @@ Takes a query parameter `q` (a company name or number). `q` is trimmed and cappe
 
 ### `POST /api/predict`
 
-Accepts JSON with a company number, for example `{"company_number": "11837902"}`, and optional `settings` for the recommended terms:
+Accepts JSON with a company number, for example `{"company_number": "04390457"}`, and optional `settings` for the recommended terms:
 
 | Setting | JSON key | Default | Allowed range |
 |---|---|---|---|
@@ -133,7 +133,7 @@ Accepts JSON with a company number, for example `{"company_number": "11837902"}`
 
 Each setting is optional; a missing one uses its default. A value that is not a number (strings and booleans included) or is out of range → HTTP 400, e.g. `{"error": "settings.gross_margin_pct must be a number from 1 to 90"}`.
 
-- Loads the company’s latest row from `company_snapshot`, plus `jurisdiction`, `last_accounts_type`, `company_status`, and `date_of_creation` from `company` and SIC codes from `company_sic`.
+- Loads the company’s latest row from `company_snapshot`, the previous snapshot (for the change features), accounts filed on or before that date, insolvency and dissolution filings, and director appointments. It also loads `jurisdiction`, `last_accounts_type`, `company_status`, and `date_of_creation` from `company` and SIC codes from `company_sic`. The SIC failure rate comes from `model_v2.json`, not from a query.
 - Runs `model_v2.build_features` and `model_v2.predict`. `prediction` is still the evaluated 1/3 rule: probability ≥ `threshold_default` (1/3) → `higher_risk`, otherwise `lower_risk`.
 - **Recommended terms (`decision`).** With V = monthly order, G = 12 × V × margin (yearly gross profit from the customer), w = walk-away share (`walkaway_pct`), s30 = `walkaway_30day_share_pct` / 100, sD = `walkaway_deposit_share_pct` / 100 and p = the model's probability, each option's expected cost = p × exposure + (1 − p) × lost share × G:
   - `Offer 60-day terms`: exposure 2 × V, lost share 0
@@ -162,7 +162,7 @@ Each setting is optional; a missing one uses its default. A value that is not a 
 Scores up to 200 companies in one request and one database query, so the list screener doesn't fire one request per company. `/api/predict` is unchanged.
 
 ```json
-{"companies": ["12033759", {"company_number": "SC507869", "monthly_order_gbp": 900}],
+{"companies": ["04390457", {"company_number": "SC507869", "monthly_order_gbp": 900}],
  "settings": {"gross_margin_pct": 30}}
 ```
 

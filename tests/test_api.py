@@ -81,8 +81,6 @@ class FakeCursor:
     def execute(self, query, params=None):
         if "ANY(%s)" in query:
             self.result = [FAKE_DB[n] for n in sorted(params[0]) if n in FAKE_DB]
-        elif "company_snapshot s ON" in query:
-            self.result = [FAKE_DB[params[0]]] if params[0] in FAKE_DB else []
         elif "ILIKE" in query:
             needle = params[0].strip("%").lower()
             self.result = [
@@ -91,6 +89,8 @@ class FakeCursor:
                 for r in FAKE_DB.values()
                 if needle in r["company_name"].lower() or r["company_number"].lower().startswith(needle)
             ]
+        elif "company_snapshot s" in query:
+            self.result = [FAKE_DB[params[0]]] if params[0] in FAKE_DB else []
         else:
             self.result = [{"?column?": 1}]
 
@@ -135,6 +135,70 @@ def test_model_reproduces_its_check_rows():
         assert probability == pytest.approx(check["probability"], abs=1e-6)
         total = sum(contributions.values())
         assert total == pytest.approx(probability - model_v2.AVERAGE_PROBABILITY, abs=1e-6)
+
+
+ACCOUNT_FEATURE_NAMES = [
+    "has_financials", "slog_net_assets", "negative_net_assets", "slog_net_current_assets",
+    "current_ratio", "slog_cash", "cash_to_current_liabilities", "net_assets_change", "employees",
+    "slog_total_assets_less_cl", "net_assets_filing_change", "cash_filing_change", "employee_change",
+]
+
+
+def test_feature_list_is_45_and_accounts_default_to_zero():
+    values = model_v2.build_features(redflag.sic_and_count(make_row()))
+    assert len(values) == 45
+    assert len(model_v2.FEATURES) == 45
+    by_name = dict(zip(model_v2.FEATURES, values))
+    assert all(by_name[name] == 0.0 for name in ACCOUNT_FEATURE_NAMES)
+    assert by_name["sic_failure_rate"] == model_v2.sic_failure_rate("56101")
+    assert by_name["late_change"] == 0.0
+    assert by_name["snapshots_so_far"] == 0.0
+
+
+def test_history_and_filing_changes():
+    row = redflag.sic_and_count(make_row(
+        has_previous_snapshot=True,
+        avg_days_late_accounts=Decimal("110"),
+        prev_avg_days_late_accounts=Decimal("10"),
+        strike_off_warnings=3,
+        prev_strike_off_warnings=1,
+        directors_active=0,
+        prev_directors_active=2,
+        filings_total=14,
+        prev_filings_total=10,
+        snapshots_so_far=3,
+        formal_filings_before=7,
+        directors_on_failed_peers=2,
+        filing_total_assets_less_cl=Decimal("100"),
+        filing_net_assets=Decimal("100"),
+        filing_prev_net_assets=Decimal("50"),
+        filing_cash=None,
+        filing_prev_cash=Decimal("10"),
+        filing_employees=Decimal("8"),
+        filing_prev_employees=Decimal("3"),
+    ))
+    by_name = dict(zip(model_v2.FEATURES, model_v2.build_features(row)))
+    assert by_name["late_change"] == pytest.approx(1.0)
+    assert by_name["warn_change"] == 2
+    assert by_name["director_change"] == -2
+    assert by_name["filing_change"] == 4
+    assert by_name["snapshots_so_far"] == 3
+    assert by_name["formal_filings_before"] == 5  # capped
+    assert by_name["directors_on_failed_peers"] == 2
+    assert by_name["slog_total_assets_less_cl"] == pytest.approx(model_v2._slog(100))
+    assert by_name["net_assets_filing_change"] == pytest.approx(model_v2._slog(100) - model_v2._slog(50))
+    assert by_name["cash_filing_change"] == 0.0
+    assert by_name["employee_change"] == 5
+
+
+def test_missing_lateness_change_is_zero():
+    row = redflag.sic_and_count(make_row(
+        has_previous_snapshot=True,
+        avg_days_late_accounts=Decimal("5"),
+        prev_avg_days_late_accounts=None,
+    ))
+    by_name = dict(zip(model_v2.FEATURES, model_v2.build_features(row)))
+    assert by_name["late_change"] == 0.0
 
 
 def test_bands_follow_cutoffs():
@@ -411,7 +475,8 @@ def test_database_down_gives_json_503(no_database):
     res = no_database.get("/api/health")
     assert res.status_code == 503 and res.get_json()["status"] == "degraded"
     model = no_database.get("/api/model")
-    assert model.status_code == 200 and model.get_json()["training_companies"] == 228
+    assert model.status_code == 200
+    assert model.get_json()["training_companies"] == model_v2.MODEL["training_companies"]
 
 
 def test_unknown_api_route_is_json_404(client):

@@ -37,7 +37,7 @@ export default function CompanyPage() {
           setData(null);
           setError(
             status === 404
-              ? `We don't have company ${companyNumber} yet. RedFlag currently covers 228 UK restaurants, cafés, pubs and takeaways.`
+              ? `We don't have company ${companyNumber} yet. RedFlag currently covers 8,777 UK restaurants, cafés, pubs and takeaways.`
               : "Something went wrong checking this company. Please try again.",
           );
           return;

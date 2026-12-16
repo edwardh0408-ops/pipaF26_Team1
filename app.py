@@ -40,9 +40,11 @@ ORDER BY (c.company_number ILIKE %s) DESC, c.company_name
 LIMIT 10
 """
 
-# One row of model inputs for a company: its latest yearly snapshot, plus the
-# profile fields the tree also uses (jurisdiction, last accounts type, SIC codes).
-FEATURES_QUERY = """
+# One company's model inputs. The latest snapshot is chosen first, then the
+# laterals use that date, so history and peer counts are not repeated for
+# every older snapshot.
+def _features_sql(where):
+    return f"""
 SELECT
     c.company_number,
     c.company_name,
@@ -74,25 +76,105 @@ SELECT
     acc.net_current_assets,
     acc.cash,
     acc.employees,
-    acc.prior_net_assets
+    acc.prior_net_assets,
+    prev.prev_avg_days_late_accounts,
+    prev.prev_strike_off_warnings,
+    prev.prev_directors_active,
+    prev.prev_filings_total,
+    prev.has_previous_snapshot,
+    (
+        SELECT COUNT(*)::float
+        FROM company_snapshot earlier
+        WHERE earlier.company_number = c.company_number AND earlier.as_of_date < s.as_of_date
+    ) AS snapshots_so_far,
+    acc_chg.filing_total_assets_less_cl,
+    acc_chg.filing_net_assets,
+    acc_chg.filing_prev_net_assets,
+    acc_chg.filing_cash,
+    acc_chg.filing_prev_cash,
+    acc_chg.filing_employees,
+    acc_chg.filing_prev_employees,
+    (
+        SELECT LEAST(5, COUNT(DISTINCT f.filed_on))::float
+        FROM filing f
+        WHERE f.company_number = c.company_number
+          AND f.category IN ('insolvency', 'dissolution')
+          AND f.filed_on <= s.as_of_date
+    ) AS formal_filings_before,
+    (
+        SELECT LEAST(5, COUNT(*))::float
+        FROM (
+            SELECT DISTINCT UPPER(BTRIM(oa.officer_name)) || '|' || oa.dob_year::text || '|' || oa.dob_month::text AS identity
+            FROM officer_appointment oa
+            WHERE oa.company_number = c.company_number
+              AND oa.appointed_on <= s.as_of_date
+              AND oa.dob_year IS NOT NULL
+              AND oa.dob_month IS NOT NULL
+              AND BTRIM(oa.officer_name) <> ''
+        ) here
+        WHERE EXISTS (
+            SELECT 1
+            FROM officer_appointment other
+            JOIN filing peer_filing ON peer_filing.company_number = other.company_number
+            WHERE other.company_number <> c.company_number
+              AND other.appointed_on <= s.as_of_date
+              AND other.dob_year IS NOT NULL
+              AND other.dob_month IS NOT NULL
+              AND UPPER(BTRIM(other.officer_name)) || '|' || other.dob_year::text || '|' || other.dob_month::text = here.identity
+              AND peer_filing.category IN ('insolvency', 'dissolution')
+              AND peer_filing.filed_on <= s.as_of_date
+        )
+    ) AS directors_on_failed_peers
 FROM company c
-JOIN company_snapshot s ON s.company_number = c.company_number
+JOIN LATERAL (
+    SELECT * FROM company_snapshot s
+    WHERE s.company_number = c.company_number
+    ORDER BY s.as_of_date DESC
+    LIMIT 1
+) s ON TRUE
 LEFT JOIN LATERAL (
     SELECT * FROM company_accounts a
     WHERE a.company_number = c.company_number AND a.filed_on <= s.as_of_date
-    ORDER BY a.filed_on DESC, a.made_up_date DESC NULLS LAST LIMIT 1
+    ORDER BY a.filed_on DESC, a.made_up_date DESC NULLS LAST
+    LIMIT 1
 ) acc ON TRUE
-WHERE c.company_number = %s
-ORDER BY s.as_of_date DESC
-LIMIT 1
+LEFT JOIN LATERAL (
+    SELECT
+        prev.avg_days_late_accounts AS prev_avg_days_late_accounts,
+        prev.strike_off_warnings AS prev_strike_off_warnings,
+        prev.directors_active AS prev_directors_active,
+        prev.filings_total AS prev_filings_total,
+        TRUE AS has_previous_snapshot
+    FROM company_snapshot prev
+    WHERE prev.company_number = c.company_number AND prev.as_of_date < s.as_of_date
+    ORDER BY prev.as_of_date DESC
+    LIMIT 1
+) prev ON TRUE
+LEFT JOIN LATERAL (
+    SELECT
+        (ARRAY_AGG(total_assets_less_cl ORDER BY filed_on DESC, transaction_id DESC))[1] AS filing_total_assets_less_cl,
+        (ARRAY_AGG(net_assets ORDER BY filed_on DESC, transaction_id DESC))[1] AS filing_net_assets,
+        (ARRAY_AGG(net_assets ORDER BY filed_on DESC, transaction_id DESC))[2] AS filing_prev_net_assets,
+        (ARRAY_AGG(cash ORDER BY filed_on DESC, transaction_id DESC))[1] AS filing_cash,
+        (ARRAY_AGG(cash ORDER BY filed_on DESC, transaction_id DESC))[2] AS filing_prev_cash,
+        (ARRAY_AGG(employees ORDER BY filed_on DESC, transaction_id DESC))[1] AS filing_employees,
+        (ARRAY_AGG(employees ORDER BY filed_on DESC, transaction_id DESC))[2] AS filing_prev_employees
+    FROM (
+        SELECT total_assets_less_cl, net_assets, cash, employees, filed_on, transaction_id
+        FROM company_accounts a
+        WHERE a.company_number = c.company_number AND a.filed_on <= s.as_of_date
+        ORDER BY a.filed_on DESC, a.transaction_id DESC
+        LIMIT 2
+    ) last_two
+) acc_chg ON TRUE
+WHERE {where}
 """
 
-# PRD-17: the same row for many companies in one round trip (latest snapshot per company).
-BATCH_FEATURES_QUERY = (
-    FEATURES_QUERY.replace("SELECT\n    c.company_number,", "SELECT DISTINCT ON (c.company_number)\n    c.company_number,", 1)
-    .replace("WHERE c.company_number = %s\nORDER BY s.as_of_date DESC\nLIMIT 1", "WHERE c.company_number = ANY(%s)\nORDER BY c.company_number, s.as_of_date DESC")
-)
-assert "DISTINCT ON" in BATCH_FEATURES_QUERY and "ANY(%s)" in BATCH_FEATURES_QUERY
+
+FEATURES_QUERY = _features_sql("c.company_number = %s")
+# PRD-17: the same row for many companies in one round trip.
+BATCH_FEATURES_QUERY = _features_sql("c.company_number = ANY(%s)")
+assert "ANY(%s)" in BATCH_FEATURES_QUERY and "company_snapshot s" in FEATURES_QUERY
 BATCH_LIMIT = 200
 
 
@@ -216,18 +298,22 @@ def sic_and_count(row):
 
 REASON_GROUPS = {
     "accounts_recency": ["no_accounts_yet", "days_since_accounts", "accounts_overdue"],
-    "accounts_lateness": ["avg_days_late", "max_days_late"],
-    "track_record": ["log_age", "log_accounts_filings", "log_filings_total", "filings_per_year"],
-    "strike_off": ["strike_off_warnings"],
-    "directors": ["directors_active", "director_resignations_12m", "director_appointments_12m"],
+    "accounts_lateness": ["avg_days_late", "max_days_late", "late_change"],
+    "track_record": ["log_age", "log_accounts_filings", "log_filings_total", "filings_per_year", "filing_change", "snapshots_so_far"],
+    "strike_off": ["strike_off_warnings", "warn_change", "formal_filings_before"],
+    "directors": [
+        "directors_active", "director_resignations_12m", "director_appointments_12m",
+        "director_change", "directors_on_failed_peers",
+    ],
     "secured_debt": ["has_charge", "charges_outstanding"],
     "address": ["address_changes"],
-    "sector": ["licensed_restaurant", "takeaway", "pub_or_bar", "multi_sic"],
+    "sector": ["licensed_restaurant", "takeaway", "pub_or_bar", "multi_sic", "sic_failure_rate"],
     "location": ["scotland_or_ni"],
     "accounts_type": ["micro_entity", "dormant", "full_or_small"],
     "finances": [
         "has_financials", "slog_net_assets", "negative_net_assets", "slog_net_current_assets",
         "current_ratio", "slog_cash", "cash_to_current_liabilities", "net_assets_change", "employees",
+        "slog_total_assets_less_cl", "net_assets_filing_change", "cash_filing_change", "employee_change",
     ],
 }
 
@@ -287,13 +373,21 @@ def reason_text(key, row):
         )
     if key == "strike_off":
         n = int(row["strike_off_warnings"])
-        return "No strike-off warnings in the Gazette" if n == 0 else f"{plural(n, 'strike-off warning')} in the Gazette"
+        text = "No strike-off warnings in the Gazette" if n == 0 else f"{plural(n, 'strike-off warning')} in the Gazette"
+        formal = int(row.get("formal_filings_before") or 0)
+        if formal:
+            text += f"; {plural(formal, 'insolvency or dissolution filing')} already on record"
+        return text
     if key == "directors":
-        return (
+        text = (
             f"{plural(row['directors_active'], 'active director')}; "
             f"{int(row['director_resignations_12m'])} resigned and "
             f"{int(row['director_appointments_12m'])} appointed in the last 12 months"
         )
+        peers = int(row.get("directors_on_failed_peers") or 0)
+        if peers:
+            text += f"; {plural(peers, 'director')} also served at a company with an insolvency or dissolution filing"
+        return text
     if key == "secured_debt":
         created = int(row["charges_created"])
         if created == 0:
@@ -659,7 +753,7 @@ def score(row, settings):
 def api_predict_batch():
     """PRD-17: score up to BATCH_LIMIT companies in one request and one database query.
 
-    Body: {"companies": ["12033759", {"company_number": "SC507869", "monthly_order_gbp": 900}, ...],
+    Body: {"companies": ["04390457", {"company_number": "SC507869", "monthly_order_gbp": 900}, ...],
            "settings": {...}}  (settings as in /api/predict; a per-company monthly order overrides it)
     """
     body = request.get_json(silent=True)

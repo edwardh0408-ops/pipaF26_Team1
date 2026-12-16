@@ -195,7 +195,7 @@ export default function SearchBox({ large = false, showExamples = false }) {
         {message ? <p className="message muted">{message}</p> : null}
         {noMatch ? (
           <p className="message">
-            We don&apos;t have &ldquo;{noMatch}&rdquo; yet. RedFlag currently covers 228 UK restaurants, cafés, pubs
+            We don&apos;t have &ldquo;{noMatch}&rdquo; yet. RedFlag currently covers 8,777 UK restaurants, cafés, pubs
             and takeaways.
           </p>
         ) : null}

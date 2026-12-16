@@ -6,8 +6,8 @@ import { formatStatus, isCompanyNumber, normaliseNumber } from "./format";
 
 const MAX_COMPANIES = 200; // PRD-17: one /api/predict_batch request
 const SAMPLE_LIST = [
-  "12033759", "10195922", "SC507869", "11199560", "NI656894",
-  "NI667102", "SC649769", "12325682", "11837902", "11562953",
+  "04390457", "04204789", "04412972", "04502475", "05251111",
+  "05256814", "04027065", "SC507869", "03906682", "00693279",
 ];
 const GRADES = ["A", "B", "C", "D", "E"];
 const FILTERS = [

@@ -53,7 +53,7 @@ CREATE TABLE previous_company_name (
     effective_from DATE NOT NULL,
     name VARCHAR NOT NULL,
     ceased_on DATE NOT NULL,
-    PRIMARY KEY (company_number, effective_from),
+    PRIMARY KEY (company_number, effective_from, name),
     FOREIGN KEY (company_number) REFERENCES company (company_number)
 );
 
@@ -69,6 +69,7 @@ CREATE TABLE officer_appointment (
     appointment_id VARCHAR PRIMARY KEY,
     company_number VARCHAR NOT NULL,
     officer_id VARCHAR NOT NULL,
+    officer_name VARCHAR NOT NULL,
     person_number VARCHAR NOT NULL,
     officer_role VARCHAR NOT NULL,
     appointed_on DATE NOT NULL,
@@ -135,6 +136,15 @@ CREATE TABLE resolution_subcategory (
     FOREIGN KEY (resolution_id) REFERENCES filing_resolution (resolution_id)
 );
 
+-- Extra description_values on a resolution, such as res_type.
+CREATE TABLE resolution_attribute (
+    resolution_id INTEGER NOT NULL,
+    attribute_name VARCHAR NOT NULL,
+    attribute_value TEXT NOT NULL,
+    PRIMARY KEY (resolution_id, attribute_name),
+    FOREIGN KEY (resolution_id) REFERENCES filing_resolution (resolution_id)
+);
+
 CREATE TABLE associated_filing (
     associated_filing_id INTEGER PRIMARY KEY,
     transaction_id VARCHAR NOT NULL,
@@ -154,14 +164,20 @@ CREATE TABLE associated_filing_attribute (
     FOREIGN KEY (associated_filing_id) REFERENCES associated_filing (associated_filing_id)
 );
 
+-- Capital can sit on an associated filing or on the filing itself.
 CREATE TABLE share_capital (
-    associated_filing_id INTEGER NOT NULL,
+    share_capital_id INTEGER PRIMARY KEY,
+    associated_filing_id INTEGER,
+    transaction_id VARCHAR,
     line_number INTEGER NOT NULL,
     currency VARCHAR NOT NULL,
     amount NUMERIC NOT NULL,
-    PRIMARY KEY (associated_filing_id, line_number),
-    FOREIGN KEY (associated_filing_id) REFERENCES associated_filing (associated_filing_id)
+    CHECK ((associated_filing_id IS NOT NULL) <> (transaction_id IS NOT NULL)),
+    FOREIGN KEY (associated_filing_id) REFERENCES associated_filing (associated_filing_id),
+    FOREIGN KEY (transaction_id) REFERENCES filing (transaction_id)
 );
+CREATE UNIQUE INDEX share_capital_associated ON share_capital (associated_filing_id, line_number) WHERE associated_filing_id IS NOT NULL;
+CREATE UNIQUE INDEX share_capital_filing ON share_capital (transaction_id, line_number) WHERE transaction_id IS NOT NULL;
 
 CREATE TABLE charge (
     company_number VARCHAR NOT NULL,
@@ -230,7 +246,9 @@ CREATE TABLE company_snapshot (
 
 CREATE INDEX idx_officer_appointment_company ON officer_appointment (company_number);
 CREATE INDEX idx_officer_appointment_person ON officer_appointment (officer_id);
+CREATE INDEX idx_officer_identity ON officer_appointment (upper(btrim(officer_name)), dob_year, dob_month);
 CREATE INDEX idx_filing_company ON filing (company_number);
+CREATE INDEX idx_filing_distress ON filing (company_number, filed_on) WHERE category IN ('insolvency', 'dissolution');
 CREATE INDEX idx_filing_resolution_filing ON filing_resolution (transaction_id);
 CREATE INDEX idx_associated_filing_filing ON associated_filing (transaction_id);
 CREATE INDEX idx_charge_transaction_charge ON charge_transaction (company_number, charge_number);

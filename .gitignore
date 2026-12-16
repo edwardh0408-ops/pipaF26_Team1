@@ -224,3 +224,6 @@ __marimo__/
 # Frontend
 node_modules/
 frontend/dist/
+
+# Raw Companies House extract used to reload Railway. Not part of the app.
+redflag-10k-data.zip
