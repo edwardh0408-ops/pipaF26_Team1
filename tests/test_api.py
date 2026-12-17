@@ -465,6 +465,15 @@ def test_search_too_short(client):
     assert client.get("/api/search?q=a").status_code == 400
 
 
+def test_model_explains_where_scores_come_from(client):
+    body = client.get("/api/model").get_json()
+    assert 0 < body["average_probability"] < 1
+    assert body["training_rows"] > body["training_companies"] > 0
+    assert body["n_trees"] > 0
+    assert body["training_companies"] == model_v2.MODEL["training_companies"]
+    assert "track_record" in body
+
+
 def test_health_ok(client):
     assert client.get("/api/health").get_json() == {"status": "ok", "db": True, "model": "v2"}
 

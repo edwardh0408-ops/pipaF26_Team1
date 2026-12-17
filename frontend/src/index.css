@@ -3389,3 +3389,66 @@ a {
 .table-more:hover {
   background: var(--brand-50);
 }
+
+.how-points {
+  margin-top: 10px;
+  padding: 11px 12px;
+  font-size: 13px;
+  background: #fafafa;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.how-points summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.how-points ol {
+  padding-left: 18px;
+  margin: 10px 0;
+}
+
+.how-points li {
+  margin: 8px 0;
+}
+
+.how-points a {
+  font-weight: 600;
+}
+
+.how-section#scores {
+  scroll-margin-top: 16px;
+}
+
+.score-tree {
+  margin: 16px 0;
+  padding: 12px 14px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.score-tree pre {
+  margin: 0;
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.score-tree figcaption {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.score-notes {
+  padding-left: 18px;
+  margin: 0;
+}
+
+.score-notes li {
+  margin: 8px 0;
+}

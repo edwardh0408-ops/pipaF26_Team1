@@ -825,6 +825,9 @@ def api_model():
             "model": model["model"],
             "target": model["target"],
             "training_companies": model["training_companies"],
+            "training_rows": model["training_rows"],
+            "average_probability": round(model_v2.AVERAGE_PROBABILITY, 4),
+            "n_trees": len(model["trees"]),
             "track_record": model["track_record"],
         }
     )
