@@ -75,14 +75,36 @@ function BandScale({ band }) {
   );
 }
 
-function ReasonBar({ label, points, max }) {
+function pointsText(points) {
+  if (points > 0) return `+${points}`;
+  if (points < 0) return `−${Math.abs(points)}`;
+  return "0";
+}
+
+function riskBadge(points, strength) {
+  const amount = strength || (Math.abs(points) >= 8 ? "a lot" : "a bit");
+  if (points > 0) return { label: `Raises risk · ${amount}`, className: "chip chip-up" };
+  if (points < 0) return { label: `Lowers risk · ${amount}`, className: "chip chip-down" };
+  return { label: amount, className: "chip" };
+}
+
+function ReasonBar({ headline, why, points, max, strength }) {
   const width = max > 0 ? Math.min(50, (Math.abs(points) / max) * 50) : 0;
   const up = points > 0;
-  const sign = up ? "+" : "";
+  const badge = riskBadge(points, strength);
 
   return (
-    <li className="reason-row" title={`${label}: ${sign}${points} points`}>
-      <span className="reason-label">{label}</span>
+    <li className="reason-row" title={`${headline}: ${pointsText(points)}`}>
+      <span
+        className="reason-label"
+        style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", columnGap: 8, rowGap: 2 }}
+      >
+        <strong>{headline}</strong>
+        <span className={badge.className}>{badge.label}</span>
+        <span className="muted small" style={{ flexBasis: "100%" }}>
+          {why}
+        </span>
+      </span>
       <span className="reason-track" aria-hidden="true">
         <span className="reason-axis" />
         <span
@@ -90,9 +112,8 @@ function ReasonBar({ label, points, max }) {
           style={up ? { left: "50%", width: `${width}%` } : { right: "50%", width: `${width}%` }}
         />
       </span>
-      <span className={up ? "reason-value up" : "reason-value down"}>
-        {sign}
-        {points} pts
+      <span className="reason-value muted" style={{ fontSize: 10 }}>
+        {pointsText(points)}
       </span>
     </li>
   );
@@ -106,29 +127,45 @@ function Reasons({ data }) {
   const all = hasOther ? [...rows.map((s) => s.effect_points), r.other_points] : rows.map((s) => s.effect_points);
   const max = Math.max(1, ...all.map((p) => Math.abs(p)));
   const average = Math.round(data.average_probability * 100);
+  const companyPct = Math.round(data.probability * 100);
+  const compared =
+    companyPct < average ? "Safer than average" : companyPct > average ? "Riskier than average" : "About average";
+  const otherWhy =
+    "Finances, loans, sector and other smaller signs, added together." +
+    (surprising.length > 0 ? " (including the patterns below)" : "");
 
   return (
     <section className="card-section reasons-section">
       <h4>Why this score</h4>
-      <p className="muted small">
-        What pushed this company&apos;s chance up or down compared with the average company.{" "}
-        <span className="legend-up">Red</span> raises the risk, <span className="legend-down">blue</span> lowers it.
-        Signs as of {formatDate(data.as_of_date)}.
+      <p>
+        <strong>
+          An average restaurant company has a {average}% chance of failing. Here&apos;s what makes this one safer or
+          riskier.
+        </strong>
       </p>
+      <p className="muted small">Signs as of {formatDate(data.as_of_date)}.</p>
       <div className="waterfall-end">
         <span>Average company</span>
         <strong>{average}%</strong>
       </div>
-      {rows.length === 0 ? (
+      {rows.length === 0 && !hasOther ? (
         <p className="muted">No single sign moved this score much.</p>
       ) : (
         <ul className="reason-chart">
           {rows.map((sign) => (
-            <ReasonBar key={sign.key} label={sign.text} points={sign.effect_points} max={max} />
+            <ReasonBar
+              key={sign.key}
+              headline={sign.headline}
+              why={sign.why}
+              points={sign.effect_points}
+              max={max}
+              strength={sign.strength}
+            />
           ))}
           {hasOther ? (
             <ReasonBar
-              label={`Other factors (smaller signs${surprising.length ? ", surprising patterns below" : ""}, rounding)`}
+              headline="Everything else we checked"
+              why={otherWhy}
               points={r.other_points}
               max={max}
             />
@@ -137,8 +174,9 @@ function Reasons({ data }) {
       )}
       <div className="waterfall-end waterfall-total">
         <span>This company</span>
-        <strong>{Math.round(data.probability * 100)}%</strong>
+        <strong>{companyPct}%</strong>
       </div>
+      <p className="muted small">{compared}</p>
       {surprising.length > 0 ? (
         <details className="surprising">
           <summary>Other model patterns (may look surprising)</summary>
@@ -149,7 +187,7 @@ function Reasons({ data }) {
                   {sign.effect_points > 0 ? "+" : ""}
                   {sign.effect_points} pts
                 </span>{" "}
-                {sign.text}
+                {sign.headline}
               </li>
             ))}
           </ul>
