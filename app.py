@@ -416,6 +416,143 @@ def reason_text(key, row):
     raise ValueError(key)
 
 
+def _gbp(value):
+    """£12,300, or −£12,300 when the figure is negative."""
+    amount = float(value)
+    text = f"{abs(amount):,.0f}"
+    return f"−£{text}" if amount < 0 else f"£{text}"
+
+
+def _whole_days(value):
+    return f"{abs(float(value)):.0f}"
+
+
+WHY_RAISES = {
+    "accounts_recency": "Companies that stop filing accounts are often in trouble.",
+    "accounts_lateness": "Companies that miss deadlines failed more often in our data.",
+    "track_record": "New businesses fail more often than established ones.",
+    "strike_off": "A strike-off warning is often the first public sign of trouble.",
+    "directors": "Directors leaving, or links to failed companies, often come before a failure.",
+    "secured_debt": "A lender holding security gets paid first if things go wrong.",
+    "address": "Frequent moves can be a warning sign.",
+    "sector": "This type of business failed more often in our data.",
+    "location": "Companies registered here failed slightly more often in our data.",
+    "accounts_type": "Very small or dormant companies have less to fall back on.",
+    "finances": "Weak finances leave little cushion if sales drop.",
+}
+
+WHY_LOWERS = {
+    "accounts_recency": "Up-to-date accounts suggest the business is running normally.",
+    "accounts_lateness": "Companies that keep on top of deadlines tend to be well run.",
+    "track_record": "Long-running businesses rarely go bust.",
+    "strike_off": "No warnings is a good sign, but a common one, so it only helps a little.",
+    "directors": "A stable set of directors is a good sign.",
+    "secured_debt": "No lender is ahead of you in the queue if things go wrong.",
+    "address": "A stable address is a small good sign.",
+    "sector": "This type of business failed less often in our data.",
+    "location": "Companies registered here failed slightly less often in our data.",
+    "accounts_type": "Fuller accounts usually mean a bigger, more established business.",
+    "finances": "Healthy finances give a cushion if sales drop.",
+}
+
+
+def plain_reason(key, row, effect):
+    """Headline and why-line for one sign. effect is the signed points value."""
+    if key == "accounts_recency":
+        days = row["days_since_last_accounts"]
+        if int(row["accounts_filings"]) == 0 or days is None:
+            headline = "Hasn't filed any accounts yet"
+        elif float(days) > 640:
+            headline = f"Its accounts look overdue (last filed {_whole_days(days)} days ago)"
+        else:
+            headline = f"Filed its latest accounts {_whole_days(days)} days ago"
+    elif key == "accounts_lateness":
+        late = row["avg_days_late_accounts"]
+        if late is None:
+            headline = "No filing history yet"
+        elif float(late) > 0:
+            headline = f"Usually files its accounts late (about {_whole_days(late)} days on average)"
+        elif float(late) < 0:
+            headline = f"Usually files its accounts early (about {_whole_days(late)} days before the deadline)"
+        else:
+            headline = "Usually files its accounts on time"
+    elif key == "track_record":
+        age = float(row["age_years"])
+        if age < 1:
+            headline = "A brand-new company (under 1 year old)"
+        elif age < 3:
+            shown = f"{age:.1f}".rstrip("0").rstrip(".")
+            headline = f"A young company ({shown} years old)"
+        else:
+            headline = (
+                f"Trading for {int(age)} years, with {int(row['accounts_filings'])} sets of accounts filed"
+            )
+    elif key == "strike_off":
+        warnings = int(row["strike_off_warnings"])
+        if warnings == 0:
+            headline = "No warnings from Companies House"
+        else:
+            headline = f"Companies House has warned it may be struck off ({plural(warnings, 'time')})"
+        if int(row.get("formal_filings_before") or 0) > 0:
+            headline += ", and insolvency or closure papers are already filed"
+    elif key == "directors":
+        resigned = int(row["director_resignations_12m"])
+        active = int(row["directors_active"])
+        if resigned >= 1 and active == 1:
+            headline = "A director left this year, and only one is left"
+        elif resigned >= 1:
+            headline = f"{plural(resigned, 'director')} left in the last year"
+        elif active == 1:
+            headline = "Run by a single director"
+        else:
+            headline = f"{active} directors, with no changes this year"
+        if int(row.get("directors_on_failed_peers") or 0) > 0:
+            headline += "; a director also ran a company that failed"
+    elif key == "secured_debt":
+        charges = int(row["charges_created"])
+        if charges == 0:
+            headline = "No lender holds security over the business"
+        else:
+            headline = f"{plural(charges, 'secured loan')}, {int(row['charges_outstanding'])} still outstanding"
+    elif key == "address":
+        changes = int(row["address_changes"])
+        if changes == 0:
+            headline = "Same registered office since it started"
+        else:
+            headline = f"Registered office has moved {plural(changes, 'time')}"
+    elif key == "sector":
+        name = SECTOR_NAMES.get(row["sic_1"], f"Industry code {row['sic_1']}")
+        headline = f"Type of business: {name}"
+    elif key == "location":
+        headline = JURISDICTIONS.get(row["jurisdiction"], f"Registered in {row['jurisdiction']}")
+    elif key == "accounts_type":
+        kind = row["last_accounts_type"]
+        if kind in (None, "", "none"):
+            headline = "No accounts filed yet"
+        elif kind == "micro-entity":
+            headline = "Files the smallest type of accounts (micro-entity)"
+        elif kind == "dormant":
+            headline = "Its last accounts say it wasn't trading"
+        else:
+            headline = "Files full or small-company accounts"
+    elif key == "finances":
+        built = dict(zip(model_v2.FEATURES, model_v2.build_features(row)))
+        net_assets = row["net_assets"]
+        if not built["has_financials"] or net_assets is None:
+            headline = "No financial figures in its filed accounts"
+        elif float(net_assets) < 0:
+            headline = f"Owes more than it owns (net assets {_gbp(net_assets)})"
+        else:
+            headline = f"Owns more than it owes (net assets {_gbp(net_assets)})"
+        if row["cash"] is not None:
+            headline += f"; cash {_gbp(row['cash'])}"
+    else:
+        raise ValueError(key)
+
+    why = WHY_RAISES[key] if effect > 0 else WHY_LOWERS[key]
+    return {"headline": headline, "why": why}
+
+
 def finances_text(row):
     """Figures from the latest accounts filed by the snapshot date, e.g. 'Net assets £-12,300; cash £4,100'."""
     x = dict(zip(model_v2.FEATURES, model_v2.build_features(row)))
@@ -462,24 +599,30 @@ def is_counterintuitive(key, effect, row):
 
 
 def reasons(row, contributions, probability):
-    """Signs that moved this company's chance up or down by at least 0.5 points.
+    """Signs that moved this company's chance up or down.
 
-    Signs that contradict basic credit sense go in "surprising" instead of the top lists (PRD-13c).
+    Shown rows (raising / lowering) are at least 1.0 point. Smaller signs still feed
+    other_points through the same total-minus-shown formula. Signs that contradict
+    basic credit sense go in "surprising" instead of the top lists (PRD-13c).
     """
     signs = []
     for key, features in REASON_GROUPS.items():
         effect = 100 * sum(contributions[name] for name in features)
         if abs(effect) >= 0.5:
+            plain = plain_reason(key, row, effect)
             signs.append(
                 {
                     "key": key,
                     "text": reason_text(key, row),
                     "effect_points": round(effect, 1),
                     "counterintuitive": is_counterintuitive(key, effect, row),
+                    "headline": plain["headline"],
+                    "why": plain["why"],
+                    "strength": "a lot" if abs(effect) >= 8 else "a bit",
                 }
             )
     signs.sort(key=lambda s: abs(s["effect_points"]), reverse=True)
-    usual = [s for s in signs if not s["counterintuitive"]]
+    usual = [s for s in signs if not s["counterintuitive"] and abs(s["effect_points"]) >= 1.0]
     raising = [s for s in usual if s["effect_points"] > 0][:4]
     lowering = [s for s in usual if s["effect_points"] < 0][:3]
     # PRD-14: everything not shown (smaller signs, surprising ones, rounding) goes in "other factors",
