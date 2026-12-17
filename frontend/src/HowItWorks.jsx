@@ -1,5 +1,5 @@
 // /how-it-works — plain-language explanation for suppliers. Model details live in the presentation.
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Building2, CalendarClock, CalendarDays, Database, Info, Laptop, Percent, Search, ShieldCheck, UtensilsCrossed, Wallet } from "lucide-react";
 import GradeBadge from "./GradeBadge";
 
@@ -28,9 +28,38 @@ const GRADES = [
 ];
 
 export default function HowItWorks() {
+  const [model, setModel] = useState(undefined);
+
   useEffect(() => {
     document.title = "How it works · RedFlag";
+    let cancelled = false;
+    fetch("/api/model")
+      .then((response) => {
+        if (!response.ok) throw new Error("Request failed");
+        return response.json();
+      })
+      .then((info) => {
+        if (!cancelled) setModel(info);
+      })
+      .catch(() => {
+        if (!cancelled) setModel(null);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  useEffect(() => {
+    if (window.location.hash === "#scores") {
+      document.getElementById("scores")?.scrollIntoView({ block: "start" });
+    }
+  }, []);
+
+  const failed = model === null;
+  const average = model ? Math.round(model.average_probability * 100) : null;
+  const trainingRows = model ? Number(model.training_rows).toLocaleString("en-GB") : null;
+  const trainingCompanies = model ? Number(model.training_companies).toLocaleString("en-GB") : null;
+  const treeCount = model ? Number(model.n_trees).toLocaleString("en-GB") : null;
 
   return (
     <article className="prose">
@@ -88,6 +117,55 @@ export default function HowItWorks() {
               </span>
             </div>
           </li>
+        </ul>
+      </section>
+
+      <section className="how-section" id="scores">
+        <h2>How we score a company</h2>
+        {model ? (
+          <p>
+            RedFlag learned from {trainingRows} yearly records of {trainingCompanies} UK hospitality companies where we
+            already know what happened next: did they become insolvent or get struck off, or not?
+          </p>
+        ) : failed ? (
+          <p>
+            RedFlag learned from the companies we studied where we already know what happened next: did they become
+            insolvent or get struck off, or not?
+          </p>
+        ) : null}
+        <ol className="steps-list">
+          <li>
+            <strong>{model ? `Start with the average: ${average}%.` : "Start with the average."}</strong>
+            <span>
+              Before looking at a company, the best guess is the average chance of failing across everyone we studied.
+              It&apos;s higher than in real life because we deliberately included many companies that failed, so RedFlag
+              had enough examples to learn from. That&apos;s why you should compare companies by grade rather than read
+              the % as exact.
+            </span>
+          </li>
+          <li>
+            <strong>Check the company&apos;s signs.</strong>
+            <span>
+              {model
+                ? `RedFlag uses ${treeCount} small decision trees. `
+                : "RedFlag uses small decision trees. "}
+              Each asks a few yes/no questions about the company&apos;s public records (age, filing history, directors,
+              warnings, loans, filed accounts) and nudges the chance up or down. The size of every nudge was learned
+              from the data: if companies with a sign failed more often, that sign pushes the chance up.
+            </span>
+          </li>
+          <li>
+            <strong>Add up the nudges.</strong>
+            <span>
+              For each sign, we add up all the nudges it caused. That&apos;s the &ldquo;points&rdquo; number on the card.
+              The average plus all the points equals the company&apos;s chance. Small signs are grouped together as
+              &ldquo;Everything else we checked&rdquo;.
+            </span>
+          </li>
+        </ol>
+        <ul className="score-notes">
+          <li>There&apos;s no fixed price per sign. A director leaving can count for more at a new café than at a business trading for 20 years.</li>
+          <li>The points explain the model&apos;s score. They aren&apos;t a judgement about the people running the business.</li>
         </ul>
       </section>
 

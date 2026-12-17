@@ -1,4 +1,6 @@
 import { AlertTriangle, CheckCircle2, Info, OctagonX } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { formatDate, formatStatus } from "./format";
 
 const GBP = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP", maximumFractionDigits: 0 });
@@ -119,7 +121,36 @@ function ReasonBar({ headline, why, points, max, strength }) {
   );
 }
 
+function useModelInfo() {
+  const [model, setModel] = useState(undefined);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/model")
+      .then((response) => {
+        if (!response.ok) throw new Error("Request failed");
+        return response.json();
+      })
+      .then((info) => {
+        if (!cancelled) setModel(info);
+      })
+      .catch(() => {
+        if (!cancelled) setModel(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return model;
+}
+
+function countText(value) {
+  return Number(value).toLocaleString("en-GB");
+}
+
 function Reasons({ data }) {
+  const model = useModelInfo();
   const r = data.reasons;
   const surprising = r.surprising || [];
   const rows = [...r.raising, ...r.lowering];
@@ -177,6 +208,37 @@ function Reasons({ data }) {
         <strong>{companyPct}%</strong>
       </div>
       <p className="muted small">{compared}</p>
+      <details className="how-points">
+        <summary>How are these points worked out?</summary>
+        <ol>
+          {model ? (
+            <li>
+              <strong>Start at {average}%.</strong> That&apos;s the average chance of failing across the{" "}
+              {countText(model.training_rows)} yearly records of {countText(model.training_companies)} UK hospitality
+              companies RedFlag learned from.
+            </li>
+          ) : null}
+          {model ? (
+            <li>
+              <strong>Each sign moves it up or down.</strong> RedFlag uses {countText(model.n_trees)} small decision
+              trees. Each one asks a few yes/no questions, like &ldquo;Did a director leave this year?&rdquo;, and
+              nudges the chance up or down.
+            </li>
+          ) : null}
+          <li>
+            <strong>The points are those nudges, added up.</strong> For each sign we add up every nudge it caused.
+            &ldquo;+4.6&rdquo; means all the director questions together moved this company&apos;s chance up by 4.6
+            percentage points.
+          </li>
+          <li>
+            <strong>Nobody set these by hand.</strong> The size of each nudge was learned from which past companies
+            actually failed. The same sign can count for more or less depending on the rest of the company.
+          </li>
+        </ol>
+        <p>
+          <Link to="/how-it-works#scores">Learn more about how scores work →</Link>
+        </p>
+      </details>
       {surprising.length > 0 ? (
         <details className="surprising">
           <summary>Other model patterns (may look surprising)</summary>
