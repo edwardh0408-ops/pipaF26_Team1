@@ -3421,29 +3421,6 @@ a {
   scroll-margin-top: 16px;
 }
 
-.score-tree {
-  margin: 16px 0;
-  padding: 12px 14px;
-  background: #fff;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-}
-
-.score-tree pre {
-  margin: 0;
-  overflow-x: auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 13px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-}
-
-.score-tree figcaption {
-  margin-top: 10px;
-  color: var(--muted);
-  font-size: 13px;
-}
-
 .score-notes {
   padding-left: 18px;
   margin: 0;

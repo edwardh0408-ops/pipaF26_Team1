@@ -163,19 +163,6 @@ export default function HowItWorks() {
             </span>
           </li>
         </ol>
-        <figure className="score-tree">
-          <pre>
-            {`Did a director leave in the last year?
-├─ No  → slightly lower chance
-└─ Yes → Is there only one director left?
-          ├─ No  → slightly higher chance
-          └─ Yes → higher chance`}
-          </pre>
-          <figcaption>
-            A simplified example of one tree. The real model has {model ? `${treeCount} of these` : "these"}, each
-            learned from data. A company follows its own answers through every tree, and the nudges add up.
-          </figcaption>
-        </figure>
         <ul className="score-notes">
           <li>There&apos;s no fixed price per sign. A director leaving can count for more at a new café than at a business trading for 20 years.</li>
           <li>The points explain the model&apos;s score. They aren&apos;t a judgement about the people running the business.</li>
